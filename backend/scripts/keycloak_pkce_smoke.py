@@ -1,0 +1,336 @@
+"""Run a local OIDC PKCE flow and exercise the authenticated API endpoints."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+from urllib.parse import urlsplit
+
+import jwt
+
+from app.auth.deps import ALLOWED_JWT_ALGORITHMS, OIDCConfigurationError, get_jwks_client
+from app.core.config import get_settings
+
+WEB_CLIENT_ID = "portal-web"
+CALLBACK_HOST = "127.0.0.1"
+CALLBACK_PORT = 3000
+CALLBACK_PATH = "/oidc/callback"
+CALLBACK_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
+OIDC_TIMEOUT_SECONDS = 10
+LOGIN_TIMEOUT_SECONDS = 180
+
+
+class SmokeTestError(Exception):
+    """An expected, safely reportable local integration-test failure."""
+
+
+def _read_json(url: str) -> dict[str, Any]:
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=OIDC_TIMEOUT_SECONDS) as response:
+            data = json.loads(response.read(1_048_577))
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise SmokeTestError("Keycloak JSON endpoint could not be read.") from exc
+    if not isinstance(data, dict):
+        raise SmokeTestError("Keycloak returned an invalid JSON document.")
+    return data
+
+
+def _get_authorization_code(authorization_url: str, expected_state: str) -> str:
+    callback: dict[str, str] = {}
+
+    class CallbackHandler(BaseHTTPRequestHandler):
+        server_version = "LocalOIDCCallback"
+        sys_version = ""
+
+        def _respond(self, status_code: int, body: bytes) -> None:
+            self.send_response(status_code)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            request_url = urllib.parse.urlsplit(self.path)
+            if request_url.path != CALLBACK_PATH:
+                self._respond(404, b"Not found.")
+                return
+
+            parameters = urllib.parse.parse_qs(request_url.query)
+            returned_state = parameters.get("state", [""])[0]
+            if not hmac.compare_digest(returned_state, expected_state):
+                self._respond(400, b"Invalid authorization response.")
+                return
+
+            error = parameters.get("error", [""])[0]
+            code = parameters.get("code", [""])[0]
+            if error:
+                callback["error"] = "Keycloak authorization was not completed."
+            elif code:
+                callback["code"] = code
+            else:
+                callback["error"] = "Keycloak callback did not contain an authorization code."
+
+            body = (
+                b"Authorization complete. Return to the CLI and close this tab."
+                if "code" in callback
+                else b"Authorization did not complete. Return to the CLI."
+            )
+            self._respond(200 if "code" in callback else 400, body)
+
+        def log_message(self, _format: str, *_args: Any) -> None:
+            return
+
+    try:
+        server = HTTPServer((CALLBACK_HOST, CALLBACK_PORT), CallbackHandler)
+    except OSError as exc:
+        raise SmokeTestError(
+            "Could not bind the local callback on port 3000; stop any app using that port and retry."
+        ) from exc
+    server.timeout = 1
+
+    try:
+        if not webbrowser.open(authorization_url, new=1):
+            raise SmokeTestError("Could not open a browser for Keycloak authorization.")
+        print("Tarayıcıda Keycloak ile giriş yapın; parolayı yalnızca Keycloak formuna girin.")
+        deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
+        while not callback and time.monotonic() < deadline:
+            server.handle_request()
+    finally:
+        server.server_close()
+
+    if "code" not in callback:
+        raise SmokeTestError(
+            callback.get("error", "Authorization timed out before the callback arrived.")
+        )
+    return callback["code"]
+
+
+def _exchange_code(
+    token_endpoint: str,
+    code: str,
+    code_verifier: str,
+    client_id: str,
+) -> str:
+    form = urllib.parse.urlencode(
+        {
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": code,
+            "redirect_uri": CALLBACK_URI,
+            "code_verifier": code_verifier,
+        }
+    ).encode("ascii")
+    request = urllib.request.Request(
+        token_endpoint,
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=OIDC_TIMEOUT_SECONDS) as response:
+            token_response = json.loads(response.read(1_048_577))
+    except urllib.error.HTTPError as exc:
+        raise SmokeTestError(
+            f"Keycloak authorization-code exchange failed (HTTP {exc.code})."
+        ) from None
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise SmokeTestError("Keycloak authorization-code exchange failed.") from exc
+
+    if not isinstance(token_response, dict) or token_response.get("token_type", "").lower() != "bearer":
+        raise SmokeTestError("Keycloak did not return a bearer access token.")
+    access_token = token_response.get("access_token")
+    if not isinstance(access_token, str) or not access_token:
+        raise SmokeTestError("Keycloak response did not contain an access token.")
+    return access_token
+
+
+def _validate_and_report_claims(access_token: str, expected_role: str) -> None:
+    settings = get_settings()
+    try:
+        header = jwt.get_unverified_header(access_token)
+    except jwt.PyJWTError as exc:
+        raise SmokeTestError("Keycloak returned a malformed access token.") from exc
+    if header.get("alg") not in ALLOWED_JWT_ALGORITHMS or not header.get("kid"):
+        raise SmokeTestError("Access token uses an unsupported signing algorithm or key id.")
+
+    try:
+        signing_key = (
+            get_jwks_client(settings.oidc_issuer_url)
+            .get_signing_key_from_jwt(access_token)
+            .key
+        )
+        claims = jwt.decode(
+            access_token,
+            signing_key,
+            algorithms=ALLOWED_JWT_ALGORITHMS,
+            audience=settings.oidc_audience,
+            issuer=settings.oidc_issuer_url.rstrip("/"),
+            options={"require": ["exp", "iat", "iss", "sub", "aud"]},
+        )
+    except (jwt.PyJWTError, OIDCConfigurationError) as exc:
+        raise SmokeTestError("Access token failed signature or claim validation.") from exc
+
+    realm_access = claims.get("realm_access", {})
+    roles = realm_access.get("roles", []) if isinstance(realm_access, dict) else []
+    token_audience = claims["aud"]
+    audiences = token_audience if isinstance(token_audience, list) else [token_audience]
+    if (
+        not isinstance(roles, list)
+        or any(not isinstance(role, str) for role in roles)
+        or expected_role not in roles
+    ):
+        raise SmokeTestError(f"Access token does not include the expected {expected_role} role.")
+    if settings.oidc_audience not in audiences:
+        raise SmokeTestError("Access token is missing the configured API audience.")
+
+    print(f"Token issuer: {claims['iss']}")
+    print(f"Token audience: {', '.join(audiences)}")
+    print(f"Expected realm role present: {expected_role}")
+
+
+def _require_same_origin(issuer: str, endpoint: str, label: str) -> None:
+    issuer_parts = urlsplit(issuer)
+    endpoint_parts = urlsplit(endpoint)
+    if (
+        endpoint_parts.scheme not in {"http", "https"}
+        or not endpoint_parts.netloc
+        or endpoint_parts.username is not None
+        or endpoint_parts.password is not None
+        or endpoint_parts.fragment
+        or (endpoint_parts.scheme, endpoint_parts.netloc.lower())
+        != (issuer_parts.scheme, issuer_parts.netloc.lower())
+    ):
+        raise SmokeTestError(f"Keycloak {label} must use the configured issuer origin.")
+
+
+def _call_api(url: str, access_token: str) -> tuple[int, dict[str, Any] | None]:
+    request = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=OIDC_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(1_048_577))
+            return response.status, payload if isinstance(payload, dict) else None
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise SmokeTestError("The local API could not be reached or returned invalid JSON.") from exc
+
+
+def _assert_api_results(api_base_url: str, access_token: str, role: str) -> None:
+    me_status, me_body = _call_api(f"{api_base_url}/api/v1/auth/me", access_token)
+    expected_teacher_status = 403 if role == "student" else 200
+    teacher_status, _ = _call_api(
+        f"{api_base_url}/api/v1/auth/teacher-only",
+        access_token,
+    )
+
+    checks = [
+        ("/api/v1/auth/me", me_status, 200),
+        ("/api/v1/auth/teacher-only", teacher_status, expected_teacher_status),
+    ]
+    failed = False
+    for path, actual, expected in checks:
+        passed = actual == expected
+        print(f"{'PASS' if passed else 'FAIL'} {path}: HTTP {actual} (expected {expected})")
+        failed = failed or not passed
+
+    returned_roles = me_body.get("roles") if me_body is not None else None
+    if me_status == 200 and (not isinstance(returned_roles, list) or role not in returned_roles):
+        failed = True
+        print("FAIL /api/v1/auth/me role response does not match the signed token claim.")
+
+    if failed:
+        raise SmokeTestError("One or more local API integration checks failed.")
+
+
+def run(role: str, api_base_url: str) -> None:
+    settings = get_settings()
+    issuer = settings.oidc_issuer_url.rstrip("/")
+    issuer_parts = urlsplit(issuer)
+    api_parts = urlsplit(api_base_url)
+    if issuer_parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise SmokeTestError("This helper only permits a loopback Keycloak issuer.")
+    if (
+        api_parts.scheme not in {"http", "https"}
+        or api_parts.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or api_parts.username is not None
+        or api_parts.password is not None
+        or api_parts.query
+        or api_parts.fragment
+    ):
+        raise SmokeTestError("This helper only sends tokens to a loopback API.")
+
+    discovery = _read_json(f"{issuer}/.well-known/openid-configuration")
+    if discovery.get("issuer") != issuer:
+        raise SmokeTestError("Keycloak discovery issuer does not match OIDC_ISSUER_URL.")
+    authorization_endpoint = discovery.get("authorization_endpoint")
+    token_endpoint = discovery.get("token_endpoint")
+    if not isinstance(authorization_endpoint, str) or not isinstance(token_endpoint, str):
+        raise SmokeTestError("Keycloak discovery document is missing required endpoints.")
+    _require_same_origin(issuer, authorization_endpoint, "authorization endpoint")
+    _require_same_origin(issuer, token_endpoint, "token endpoint")
+
+    code_verifier = base64.urlsafe_b64encode(secrets.token_bytes(64)).rstrip(b"=").decode("ascii")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+    code_challenge = challenge.rstrip(b"=").decode("ascii")
+    state = secrets.token_urlsafe(32)
+    parameters = urllib.parse.urlencode(
+        {
+            "client_id": WEB_CLIENT_ID,
+            "response_type": "code",
+            "scope": "openid",
+            "redirect_uri": CALLBACK_URI,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "prompt": "login",
+        }
+    )
+    authorization_url = f"{authorization_endpoint}?{parameters}"
+    authorization_code = _get_authorization_code(authorization_url, state)
+    access_token = _exchange_code(
+        token_endpoint,
+        authorization_code,
+        code_verifier,
+        WEB_CLIENT_ID,
+    )
+
+    _validate_and_report_claims(access_token, role)
+    _assert_api_results(api_base_url.rstrip("/"), access_token, role)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Locally test Keycloak PKCE access tokens against the FastAPI auth endpoints."
+    )
+    parser.add_argument("--role", choices=("student", "teacher"), required=True)
+    parser.add_argument("--api-base-url", default="http://127.0.0.1:8000")
+    args = parser.parse_args()
+
+    try:
+        run(args.role, args.api_base_url)
+    except SmokeTestError as exc:
+        print(f"Integration test failed: {exc}")
+        return 1
+    finally:
+        get_jwks_client.cache_clear()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://portal:portal_dev_password@localhost:5432/portal"
     )
+    oidc_issuer_url: str = "http://localhost:8080/realms/siber-portal"
+    oidc_audience: str = "portal-api"
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",
