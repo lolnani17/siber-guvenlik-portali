@@ -1,6 +1,6 @@
 # Siber Güvenlik Öğrenme Portalı
 
-FastAPI tabanlı modüler monolit prototipinin ilk kilometre taşıdır. Bu sürüm yalnızca API iskeleti, PostgreSQL bağlantısı ve temel modelleri içerir.
+FastAPI tabanlı modüler monolit prototipidir. Yerel altyapıda portal API'si için PostgreSQL ve kimlik altyapısı için ayrı veritabanı kullanan Keycloak bulunur.
 
 ## Gereksinimler
 
@@ -12,8 +12,10 @@ FastAPI tabanlı modüler monolit prototipinin ilk kilometre taşıdır. Bu sür
 Repo kökünde:
 
 ```powershell
-Copy-Item .env.example .env
-docker compose -f infra/docker-compose.yml up -d
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# .env içindeki KC_BOOTSTRAP_ADMIN_PASSWORD ve KEYCLOAK_DB_PASSWORD değerlerini yerel parolalarla doldurun.
+docker compose --env-file .env -f infra/docker-compose.yml up -d
+docker compose --env-file .env -f infra/docker-compose.yml ps
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/Activate.ps1
 python -m pip install --upgrade pip
@@ -29,12 +31,65 @@ API `http://127.0.0.1:8000` adresinde açılır. Sağlık uçları:
 - `GET http://127.0.0.1:8000/api/v1/health/db`
 - Swagger UI: `http://127.0.0.1:8000/docs`
 
+### Keycloak (yerel geliştirme)
+
+- Admin Console: `http://localhost:8080/admin/`
+- Giriş: `.env` içindeki `KC_BOOTSTRAP_ADMIN_USERNAME` ve `KC_BOOTSTRAP_ADMIN_PASSWORD` değerleri.
+- Realm: `siber-portal`
+- Portal DB'sinden bağımsız Keycloak veritabanı: `KEYCLOAK_DB_NAME` (varsayılan `keycloak`), sahibi `KEYCLOAK_DB_USER`.
+- PostgreSQL `postgres_data` volume'u korunur. `keycloak-db-setup` servisi her `up` sırasında eksik Keycloak rolü/veritabanını idempotent biçimde hazırlar; mevcut portal veritabanına dokunmaz. Compose dosyasını değiştirdikten sonra `docker compose --env-file .env -f infra/docker-compose.yml up -d` yeterlidir.
+- Keycloak imajı `quay.io/keycloak/keycloak:26.3.3` sürümüne sabitlenmiştir ve `start-dev` ile yalnızca yerel geliştirme içindir.
+
+Realm kaynağı [`infra/keycloak/realm-siber-portal.json`](infra/keycloak/realm-siber-portal.json) dosyasıdır. Keycloak bu dosyayı realm henüz yokken başlangıçta içe aktarır. Keycloak var olan bir `siber-portal` realm'ini otomatik olarak dosyayla birleştirmez; realm ayarlarında elle yapılan değişiklikler korunur. Temiz kurulumda yalnızca Keycloak'a ait DB'yi yedekleyip sıfırlayarak realm'i yeniden import edin. Portal DB'sini veya Compose volume'unu silmeyin ve `docker compose down -v` kullanmayın.
+
+Realm istemcileri ve OIDC sözleşmesi:
+
+- `portal-web`: Next.js tarayıcı istemcisi, public client; Authorization Code + PKCE (`S256`), redirect URI'leri yerel `localhost:3000` ve `127.0.0.1:3000` adresleriyle sınırlıdır.
+- `portal-api`: FastAPI için bearer-only resource/audience istemcisi. Web istemcisinin access token'ına `portal-api` audience mapper'ı `aud` claim'ini ekler.
+- Realm rolleri: `student`, `teacher`, `admin`.
+
+### FastAPI access-token doğrulaması
+
+Backend ayarları `.env` içindeki `OIDC_ISSUER_URL` ve `OIDC_AUDIENCE` değerlerinden gelir (varsayılanlar sırasıyla `http://localhost:8080/realms/siber-portal` ve `portal-api`). API OIDC discovery belgesini issuer URL'sinden alır, discovery issuer'ını yapılandırmayla eşleştirir ve JWKS URI'sinin aynı origin'de olmasını şart koşar. JWT imza algoritması yalnızca `RS256` olarak izinlidir. İmza, `iss`, `aud` ve zorunlu `exp`, `iat`, `sub` claim'leri doğrulanır; varsa `nbf` de doğrulanır. Realm rolleri `realm_access.roles` alanından okunur. Geçersiz/eksik token `401`, geçerli fakat yetersiz rol `403`, OIDC/JWKS erişim sorunu `503` döndürür. Token'lar veya parolalar loglanmaz.
+
+- `GET /api/v1/auth/me`: doğrulanmış kullanıcının `sub`, kullanıcı adı ve realm rollerini döndürür.
+- `GET /api/v1/auth/teacher-only`: `teacher` realm rolünü gerektirir.
+- `GET /api/v1/health` ve `GET /api/v1/health/db` herkese açık kalır.
+
+Gerçek Keycloak token'larıyla yerel uçtan uca kontrol için ayrı [PKCE smoke test aracını](backend/scripts/keycloak_pkce_smoke.py) kullanın. Araç Authorization Code + PKCE (`S256`) ile `portal-web` istemcisinden giriş başlatır, `state` değerini denetler ve callback'i `http://127.0.0.1:3000/oidc/callback` üzerinde alır. Bu URI, mevcut `portal-web` redirect allowlist'indeki `http://127.0.0.1:3000/*` ile eşleşir. Port 3000 boş olmalıdır; test sırasında frontend dev server'ını durdurun. Parolayı yalnızca Keycloak'ın açtığı tarayıcı formuna girin. Araç token'ı yalnızca bellekte tutar; token, authorization code veya parola yazdırmaz ya da diske kaydetmez. Password grant kullanılmaz.
+
+```powershell
+Set-Location backend
+python scripts/keycloak_pkce_smoke.py --role student
+python scripts/keycloak_pkce_smoke.py --role teacher
+```
+
+Her komutta tarayıcı açılır. İlkinde Keycloak giriş ekranında `test_student`, ikincisinde `test_teacher` hesabıyla giriş yapın. `prompt=login` her çalıştırmada kullanıcı doğrulamasını zorlar. Başarılı koşuda araç imzası doğrulanmış access token'ın issuer, audience ve realm rolünü gösterir; sonra şu sonuçları bekler: öğrenci `/auth/me` → 200 ve `/auth/teacher-only` → 403; öğretmen her iki uçta → 200. Token değerini hiçbir yere kopyalamanız gerekmez.
+
+Backend'i başka bir terminalde `uvicorn app.main:app --reload` ile çalıştırın. Ardından backend klasöründen birim testlerini de çalıştırabilirsiniz:
+
+```powershell
+python -m pytest
+```
+
+Test öğrencisi/öğretmeni oluşturmak için Admin Console'da `siber-portal` realm'ini seçin, **Users → Create new user** ile kullanıcıyı oluşturun. **Credentials** sekmesinden geçici parola belirleyip **Temporary** seçimini kapatın. **Role mapping → Assign role → Filter by realm roles** altında öğrenciye `student`, öğretmene `teacher` rolünü atayın. İsteğe bağlı e-posta/isim alanlarını geliştirme verisiyle doldurun.
+
+Kurulum doğrulama:
+
+```powershell
+docker compose --env-file .env -f infra/docker-compose.yml ps
+docker compose --env-file .env -f infra/docker-compose.yml logs --tail=100 keycloak-db-setup keycloak
+Invoke-WebRequest http://localhost:8080/realms/siber-portal/.well-known/openid-configuration
+```
+
+Son komut başarılıysa realm'in OIDC discovery belgesi JSON olarak döner. İlk açılışta Keycloak'ın hazır olması bir dakika sürebilir.
+
 Testleri backend klasöründen çalıştırın:
 
 ```powershell
 python -m pytest
 ```
 
-Yerel veritabanını durdurmak için repo kökünden `docker compose -f infra/docker-compose.yml down` kullanın. Geliştirme verisini de silmek için `-v` ekleyin.
+Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker compose --env-file .env -f infra/docker-compose.yml down` kullanın. PostgreSQL volume'unu silmeyin.
 
-`.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` içindeki parola yalnızca yerel geliştirme varsayılanıdır; gerçek ortamda güçlü bir değerle değiştirin.
+`.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.

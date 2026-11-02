@@ -1,0 +1,58 @@
+{
+  "realm": "siber-portal",
+  "enabled": true,
+  "displayName": "Siber Güvenlik Öğrenme Portalı",
+  "roles": {
+    "realm": [
+      { "name": "student", "description": "Öğrenci" },
+      { "name": "teacher", "description": "Öğretmen" },
+      { "name": "admin", "description": "Portal yöneticisi" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "portal-web",
+      "name": "Siber Portal Web",
+      "description": "Next.js browser client; OIDC Authorization Code with PKCE (S256).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
+      "webOrigins": ["http://localhost:3000", "http://127.0.0.1:3000"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3000/*##http://127.0.0.1:3000/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "portal-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "portal-api",
+            "id.token.claim": "false",
+            "access.token": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "portal-api",
+      "name": "Siber Portal API",
+      "description": "FastAPI resource server audience for signed access-token validation.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    }
+  ],
+  "defaultDefaultClientScopes": ["role_list", "profile", "email", "roles", "web-origins"]
+}
