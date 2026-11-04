@@ -17,6 +17,17 @@ class Settings(BaseSettings):
     keycloak_admin_client_id: str | None = None
     keycloak_admin_client_secret: SecretStr | None = None
     keycloak_admin_timeout_seconds: float = 5.0
+    tutor_provider_mode: str = "unconfigured"
+    tutor_max_content_chars: int = 4_000
+    tutor_history_messages: int = 20
+    tutor_max_context_chars: int = 20_000
+    tutor_page_limit: int = 50
+    tutor_message_page_limit: int = 100
+    tutor_rate_per_minute: int = 10
+    tutor_rate_per_day: int = 200
+    tutor_provider_timeout_seconds: float = 45.0
+    tutor_pending_lease_seconds: int = 90
+    cors_allowed_origins: str = ""
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",

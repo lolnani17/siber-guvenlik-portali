@@ -1,6 +1,11 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -19,6 +24,45 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     application = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+    @application.exception_handler(StarletteHTTPException)
+    async def tutor_http_error(request: Request, exc: StarletteHTTPException):
+        if not request.url.path.startswith("/api/v1/tutor"):
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
+                                headers=exc.headers)
+        codes = {
+            401: "unauthorized", 403: "student_role_required", 404: "resource_not_found",
+            409: "idempotency_key_reused", 422: "validation_error", 429: "tutor_rate_limited",
+            502: "tutor_provider_error", 504: "tutor_provider_timeout",
+        }
+        code = codes.get(exc.status_code, "tutor_provider_unavailable")
+        if exc.status_code == 503:
+            code = "tutor_provider_rate_limited" if exc.headers and "Retry-After" in exc.headers else "tutor_provider_unavailable"
+        content = {
+            "type": f"urn:portal:tutor:error:{code}", "title": code.replace("_", " ").title(),
+            "status": exc.status_code, "detail": exc.detail, "code": code,
+            "instance": request.url.path,
+        }
+        return JSONResponse(status_code=exc.status_code, content=content,
+                            headers=exc.headers, media_type="application/problem+json")
+
+    @application.exception_handler(RequestValidationError)
+    async def tutor_validation_error(request: Request, exc: RequestValidationError):
+        if not request.url.path.startswith("/api/v1/tutor"):
+            return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
+        content = {
+            "type": "urn:portal:tutor:error:validation_error", "title": "Validation Error",
+            "status": 422, "detail": "The request does not match the tutor API contract.",
+            "code": "validation_error", "instance": request.url.path,
+        }
+        return JSONResponse(status_code=422, content=content, media_type="application/problem+json")
+    origins = [origin.strip() for origin in settings.cors_allowed_origins.split(",") if origin.strip()]
+    if origins:
+        application.add_middleware(
+            CORSMiddleware, allow_origins=origins, allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        )
     application.include_router(api_router)
     register_error_handlers(application)
     return application

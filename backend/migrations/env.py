@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from app.db.base import Base
 from app.users import models as _user_models  # noqa: F401
 from app.courses import models as _course_models  # noqa: F401
+from app.tutor_api import models as _tutor_models  # noqa: F401
 
 config = context.config
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
