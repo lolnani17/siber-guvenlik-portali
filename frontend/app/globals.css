@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+/* System fonts only: the demo machine may be offline. */
+:root {
+  --background: #f7f7f5;
+  --surface: #ffffff;
+  --foreground: #1b1d21;
+  --muted: #6b6f76;
+  --border: #e3e3df;
+  --accent: #1f5f8b;
+  --accent-soft: #e6eff6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #121416;
+    --surface: #1b1e21;
+    --foreground: #e8e9eb;
+    --muted: #9a9ea5;
+    --border: #2c3035;
+    --accent: #7fb6dd;
+    --accent-soft: #1d2d3a;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+.answer h3 {
+  margin: 1rem 0 0.35rem;
+  font-weight: 600;
+}
+.answer p,
+.answer ul,
+.answer ol {
+  margin: 0.4rem 0;
+}
+.answer ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.answer ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
