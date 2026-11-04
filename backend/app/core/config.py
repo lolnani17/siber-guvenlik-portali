@@ -29,6 +29,23 @@ class Settings(BaseSettings):
     tutor_pending_lease_seconds: int = 90
     cors_allowed_origins: str = ""
 
+    # LLM gateway (Developer A). Model names use LiteLLM's "provider/model" format,
+    # e.g. "openai/gpt-4o-mini", "dashscope/qwen-plus", "ollama/qwen2.5:3b".
+    llm_tutor_model: str = "openai/gpt-4o-mini"
+    llm_fallback_models: list[str] = []
+    llm_api_key: SecretStr | None = None
+    llm_api_base: str | None = None
+    llm_timeout_seconds: float = 60.0
+    llm_max_output_tokens: int = 800
+    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_dimensions: int = 1024
+    embedding_api_key: SecretStr | None = None
+    embedding_api_base: str | None = None
+
+    # Retrieval
+    rag_top_k: int = 6
+    rag_min_similarity: float = 0.3
+
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",
         env_file_encoding="utf-8",

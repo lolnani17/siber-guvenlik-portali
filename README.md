@@ -108,6 +108,28 @@ python -m pytest
 
 Test öğrencisi/öğretmeni oluşturmak için Admin Console'da `siber-portal` realm'ini seçin, **Users → Create new user** ile kullanıcıyı oluşturun. **Credentials** sekmesinden geçici parola belirleyip **Temporary** seçimini kapatın. **Role mapping → Assign role → Filter by realm roles** altında öğrenciye `student`, öğretmene `teacher` rolünü atayın. İsteğe bağlı e-posta/isim alanlarını geliştirme verisiyle doldurun.
 
+### RAG tutor (Developer A)
+
+`.env` içinde LLM sağlayıcısını seçin. Sağlayıcı yalnızca yapılandırmayla değişir, kod değişmez:
+
+| Sağlayıcı | `LLM_TUTOR_MODEL` | `EMBEDDING_MODEL` | Not |
+| --- | --- | --- | --- |
+| OpenAI | `openai/gpt-4o-mini` | `openai/text-embedding-3-small` | `LLM_API_KEY` |
+| Qwen (DashScope) | `dashscope/qwen-plus` | `openai/text-embedding-v3` + `EMBEDDING_API_BASE=https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `LLM_API_KEY` |
+| Yerel (Ollama) | `ollama/qwen2.5:3b` | `ollama/bge-m3` | `LLM_API_BASE`/`EMBEDDING_API_BASE=http://localhost:11434` |
+
+`EMBEDDING_DIMENSIONS` 1024 kalmalıdır (`chunks.embedding` kolonu). Embedding modeli değişirse kaynakları yeniden ingest edin.
+
+```powershell
+Set-Location backend
+alembic upgrade head
+python scripts/ingest_pdf.py C:\yol\kitap.pdf --title "Kitap adı"
+python scripts/ask.py "SQL injection nedir?" --show-sources
+python scripts/run_eval.py evals/rag_eval.jsonl
+```
+
+API: `POST /api/v1/tutor/ask` ([sözleşme](docs/contracts/tutor.md)). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
+
 Kurulum doğrulama:
 
 ```powershell
