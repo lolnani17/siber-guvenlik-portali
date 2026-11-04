@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     tutor_rate_per_day: int = 200
     tutor_provider_timeout_seconds: float = 45.0
     tutor_pending_lease_seconds: int = 90
+    # Re-dispatches of a retryable failure with the same client_request_id (contract §3).
+    tutor_max_retries: int = 2
     cors_allowed_origins: str = ""
 
     model_config = SettingsConfigDict(

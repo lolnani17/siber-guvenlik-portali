@@ -154,7 +154,7 @@ async def send_message(
     session: AsyncSession, *, user_id: UUID, conversation_id: UUID, payload: MessageCreate,
     provider: TutorProvider, max_content_chars: int, history_limit: int, rate_per_minute: int,
     rate_per_day: int, timeout_seconds: float, pending_lease_seconds: int,
-    max_context_chars: int,
+    max_context_chars: int, max_retries: int = 2,
 ):
     """Return (user row, assistant row, replayed, pending)."""
     if len(payload.content) > max_content_chars:
@@ -185,7 +185,7 @@ async def send_message(
             assistant.retryable = False
             await session.commit()
             return existing, assistant, True, False
-        if assistant.status == "failed" and assistant.retryable and assistant.attempt_count < 2:
+        if assistant.status == "failed" and assistant.retryable and assistant.attempt_count < max_retries:
             assistant.status, assistant.error_code, assistant.retryable = "pending", None, False
             assistant.attempt_count += 1
             assistant.generation_expires_at = datetime.now(UTC) + timedelta(seconds=pending_lease_seconds)
@@ -231,16 +231,21 @@ async def send_message(
         await session.refresh(user_message)
         await session.refresh(assistant)
 
+    # `prior` is newest-first (turn desc, assistant before user). Fill the budget from the
+    # newest turn backwards, stop at the first message that does not fit so the window stays
+    # contiguous, then reverse once: the provider gets oldest -> newest, user before assistant.
     bounded_history: list[ContextMessage] = []
     remaining_chars = max(0, max_context_chars - len(payload.content))
-    for message in reversed(prior):
+    for message in prior:
         content = message.content or ""
-        if len(content) <= remaining_chars:
-            bounded_history.append(ContextMessage(role=message.role, content=content))
-            remaining_chars -= len(content)
-        if remaining_chars == 0:
+        if len(content) > remaining_chars:
             break
+        bounded_history.append(ContextMessage(role=message.role, content=content))
+        remaining_chars -= len(content)
     bounded_history.reverse()
+    # A window cut inside a turn would start with an answer whose question is missing.
+    while bounded_history and bounded_history[0].role != "user":
+        bounded_history.pop(0)
 
     request = TutorGenerationRequest(
         conversation_id=conversation.id, client_request_id=payload.client_request_id,
@@ -250,6 +255,9 @@ async def send_message(
         history=tuple(bounded_history),
         context_budget_chars=max_context_chars,
     )
+    # End the read transaction so no pooled connection is held while the provider runs
+    # (up to the provider timeout); the result is written in a new transaction below.
+    await session.commit()
     started = time.monotonic()
     try:
         async with asyncio.timeout(timeout_seconds):
@@ -269,11 +277,11 @@ async def send_message(
         assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_timeout", False
         raise TutorTimeout from exc
     except TutorProviderRateLimited as exc:
-        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_rate_limited", True
+        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_rate_limited", assistant.attempt_count < max_retries
         await session.commit()
         raise TutorUpstreamRateLimit(exc.retry_after) from exc
     except TutorProviderUnavailable as exc:
-        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_unavailable", True
+        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_unavailable", assistant.attempt_count < max_retries
         await session.commit()
         raise TutorUnavailable from exc
     except TutorProviderError as exc:

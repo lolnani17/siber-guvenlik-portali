@@ -429,3 +429,51 @@ def test_messages_are_ordered_by_turn_and_paginate_without_gaps(tutor_scenario):
     assert first_page["next_before_id"] == first_page["items"][0]["id"]
     assert [(m["turn_index"], m["role"]) for m in second_page["items"]] == expected[:2]
     assert second_page["next_before_id"] is None
+
+
+def test_provider_receives_history_oldest_first_with_questions_before_answers(tutor_scenario):
+    class Recording:
+        def __init__(self):
+            self.histories = []
+        async def generate(self, request):
+            self.histories.append([(m.role, m.content) for m in request.history])
+            return TutorGenerationResult(answer=f"Cevap {len(self.histories)}", source_found=False)
+
+    provider = Recording()
+    with tutor_scenario.as_user(provider=provider) as client:
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        url = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        for n in (1, 2, 3):
+            client.post(url, json={"client_request_id": str(uuid4()), "mode": "answer_question",
+                                   "content": f"Soru {n}"})
+
+    assert provider.histories[0] == []
+    assert provider.histories[2] == [
+        ("user", "Soru 1"), ("assistant", "Cevap 1"), ("user", "Soru 2"), ("assistant", "Cevap 2"),
+    ]
+
+
+def test_retryable_failure_stops_being_retryable_when_retries_run_out(tutor_scenario):
+    from app.tutor_api.ports import TutorProviderUnavailable
+
+    class AlwaysUnavailable:
+        def __init__(self):
+            self.calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            raise TutorProviderUnavailable
+
+    provider = AlwaysUnavailable()
+    body = {"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Retry"}
+    with tutor_scenario.as_user(provider=provider) as client:
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        url = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        statuses = [client.post(url, json=body).status_code for _ in range(4)]
+        assistant = next(m for m in client.get(url).json()["items"] if m["role"] == "assistant")
+
+    # First attempt + 2 retries reach the provider; the 4th send replays the final failure.
+    assert provider.calls == 3
+    assert statuses[:3] == [503, 503, 503]
+    assert assistant["status"] == "failed" and assistant["retryable"] is False

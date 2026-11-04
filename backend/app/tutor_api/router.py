@@ -122,7 +122,8 @@ async def send_message(conversation_id: UUID, payload: MessageCreate, response: 
             history_limit=settings.tutor_history_messages, rate_per_minute=settings.tutor_rate_per_minute,
             rate_per_day=settings.tutor_rate_per_day, timeout_seconds=settings.tutor_provider_timeout_seconds,
             pending_lease_seconds=settings.tutor_pending_lease_seconds,
-            max_context_chars=settings.tutor_max_context_chars)
+            max_context_chars=settings.tutor_max_context_chars,
+            max_retries=settings.tutor_max_retries)
     except service.TutorNotFound as exc:
         _not_found(exc)
     except ValueError as exc:
