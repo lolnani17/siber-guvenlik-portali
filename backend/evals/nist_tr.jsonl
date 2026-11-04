@@ -1,0 +1,30 @@
+{"question": "Bilgi güvenliğinde gizlilik, bütünlük ve erişilebilirlik ne anlama gelir?", "answerable": true, "expected_pages": [12, 13], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Zafiyet (vulnerability) ile tehdit arasındaki fark nedir?", "answerable": true, "expected_pages": [30], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "İçeriden gelen tehdit (insider threat) nedir?", "answerable": true, "expected_pages": [32], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Truva atı (Trojan horse) nedir?", "answerable": true, "expected_pages": [34, 97], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Solucan (worm) nasıl yayılır?", "answerable": true, "expected_pages": [34, 97], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Phishing saldırısı nedir?", "answerable": true, "expected_pages": [31, 32, 33, 91], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Risk yönetimi çerçevesinin (RMF) ilk adımı nedir?", "answerable": true, "expected_pages": [46], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Risk izlemenin amacı nedir?", "answerable": true, "expected_pages": [44, 45], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Güvenlik politikasında prosedürler ne işe yarar?", "answerable": true, "expected_pages": [36, 37], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Konuya özgü güvenlik politikası (issue-specific policy) nedir?", "answerable": true, "expected_pages": [38, 39, 40], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Authorizing Official kimdir ve sorumlulukları nelerdir?", "answerable": true, "expected_pages": [25, 49, 87], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "CIO'nun bilgi güvenliğindeki sorumlulukları nelerdir?", "answerable": true, "expected_pages": [24], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Bilgi güvencesi (information assurance) nedir?", "answerable": true, "expected_pages": [48, 89], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Denetimde otomatik araçlar nasıl kullanılır?", "answerable": true, "expected_pages": [53], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Yedekleme (backup) yaparken nelere dikkat edilmelidir?", "answerable": true, "expected_pages": [59, 60], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Gizli anahtarlı ve açık anahtarlı şifreleme arasındaki fark nedir?", "answerable": true, "expected_pages": [62, 63], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Mesaj doğrulama kodu (MAC) ile elektronik imza nasıl yapılır?", "answerable": true, "expected_pages": [64], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Bağlantı şifrelemesi ile uçtan uca şifreleme arasındaki fark nedir?", "answerable": true, "expected_pages": [67], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Olay müdahalesi (incident response) neden gereklidir?", "answerable": true, "expected_pages": [74], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Biyometrik kimlik doğrulamanın dezavantajları nelerdir?", "answerable": true, "expected_pages": [72, 73], "expected_title": "NIST SP 800-12r1: An Introduction to Information Security"}
+{"question": "Pizza hamuru nasıl yapılır?", "answerable": false}
+{"question": "Fotosentez hangi organelde gerçekleşir?", "answerable": false}
+{"question": "Osmanlı Devleti hangi yılda kuruldu?", "answerable": false}
+{"question": "Kuantum bilgisayarlar nasıl çalışır?", "answerable": false}
+{"question": "2022 Dünya Kupası'nı kim kazandı?", "answerable": false}
+{"question": "Python'da bir liste nasıl sıralanır?", "answerable": false}
+{"question": "SQL injection saldırısı nasıl çalışır?", "answerable": false}
+{"question": "Kubernetes pod güvenliği nasıl sağlanır?", "answerable": false}
+{"question": "WPA3 Wi-Fi protokolü WPA2'den nasıl farklıdır?", "answerable": false}
+{"question": "Blokzincir teknolojisi nasıl çalışır?", "answerable": false}

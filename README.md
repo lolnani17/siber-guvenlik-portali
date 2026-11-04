@@ -110,13 +110,16 @@ Test öğrencisi/öğretmeni oluşturmak için Admin Console'da `siber-portal` r
 
 ### RAG tutor (Developer A)
 
-`.env` içinde LLM sağlayıcısını seçin. Sağlayıcı yalnızca yapılandırmayla değişir, kod değişmez:
+`.env` içinde LLM sağlayıcısını seçin. Sağlayıcı yalnızca yapılandırmayla değişir, kod değişmez. Varsayılan: cevaplar Gemini'den, arama embedding'leri yerel `bge-m3`'ten; anahtar yoksa veya internet kesilirse cevaplar otomatik olarak yerel `gemma3:4b`'ye düşer (`LLM_FALLBACK_MODELS`).
 
-| Sağlayıcı | `LLM_TUTOR_MODEL` | `EMBEDDING_MODEL` | Not |
-| --- | --- | --- | --- |
-| OpenAI | `openai/gpt-4o-mini` | `openai/text-embedding-3-small` | `LLM_API_KEY` |
-| Qwen (DashScope) | `dashscope/qwen-plus` | `openai/text-embedding-v3` + `EMBEDDING_API_BASE=https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `LLM_API_KEY` |
-| Yerel (Ollama) | `ollama/qwen2.5:3b` | `ollama/bge-m3` | `LLM_API_BASE`/`EMBEDDING_API_BASE=http://localhost:11434` |
+| Sağlayıcı | `LLM_TUTOR_MODEL` | Not |
+| --- | --- | --- |
+| Gemini (varsayılan) | `gemini/gemini-3.5-flash` | Ücretsiz anahtar: https://aistudio.google.com/apikey → `LLM_API_KEY` |
+| OpenAI | `openai/gpt-4o-mini` | `LLM_API_KEY` |
+| Qwen (DashScope) | `dashscope/qwen-plus` | `LLM_API_KEY` |
+| Yalnız yerel | `ollama_chat/gemma3:4b` | Anahtarsız; 8 GB RAM'de cevap 30–90 sn |
+
+Embedding: `EMBEDDING_MODEL=ollama/bge-m3`, `EMBEDDING_API_BASE=http://localhost:11434` (`ollama pull bge-m3`). Ollama: `brew install ollama && brew services start ollama`.
 
 `EMBEDDING_DIMENSIONS` 1024 kalmalıdır (`chunks.embedding` kolonu). Embedding modeli değişirse kaynakları yeniden ingest edin.
 
@@ -128,7 +131,7 @@ python scripts/ask.py "SQL injection nedir?" --show-sources
 python scripts/run_eval.py evals/rag_eval.jsonl
 ```
 
-API: `POST /api/v1/tutor/ask` ([sözleşme](docs/contracts/tutor.md)). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
+API: `POST /api/v1/tutor/ask` ve akışlı `POST /api/v1/tutor/ask/stream` ([sözleşme](docs/contracts/tutor.md)). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
 Kurulum doğrulama:
 

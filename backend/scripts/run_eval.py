@@ -6,6 +6,8 @@ Each line of the JSONL file:
 
 Usage (from backend/):
     python scripts/run_eval.py evals/rag_eval.jsonl [--out evals/report.json]
+    python scripts/run_eval.py evals/rag_eval.jsonl --retrieval-only   # no LLM; calibrates
+                                                                        # RAG_MIN_SIMILARITY
 """
 
 import argparse
@@ -27,8 +29,12 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--retrieval-only", action="store_true")
     args = parser.parse_args()
     items = [json.loads(line) for line in args.dataset.read_text("utf-8").splitlines() if line.strip()]
+    if args.retrieval_only:
+        await calibrate(items)
+        return
 
     rows = []
     try:
@@ -48,6 +54,7 @@ async def main() -> None:
                     "answer": result.answer,
                     "tokens_in": result.tokens_in,
                     "tokens_out": result.tokens_out,
+                    "latency_ms": result.latency_ms,
                 })
     finally:
         await engine.dispose()
@@ -64,8 +71,35 @@ async def main() -> None:
     print(f"correct 'bulamadım'     : {rate([not r['source_found'] for r in unanswerable])}")
     print(f"total tokens (in/out)   : {sum(r['tokens_in'] or 0 for r in rows)}/"
           f"{sum(r['tokens_out'] or 0 for r in rows)}")
+    latencies = sorted(r["latency_ms"] for r in rows if r["latency_ms"])
+    if latencies:
+        print(f"LLM latency median/max  : {latencies[len(latencies) // 2]}/{latencies[-1]} ms")
     if args.out:
         args.out.write_text(json.dumps(rows, ensure_ascii=False, indent=2), "utf-8")
+
+
+async def calibrate(items: list[dict]) -> None:
+    """Print the best vector similarity per question and the threshold that separates best."""
+    scored = []
+    try:
+        async with SessionFactory() as session:
+            for item in items:
+                retrieved = await search(session, item["question"])
+                expected = set(item.get("expected_pages", []))
+                hit = bool(expected & set().union(*(_pages(c) for c in retrieved))) if retrieved else False
+                top = max((c.similarity for c in retrieved), default=0.0)
+                scored.append((top, item["answerable"]))
+                mark = ("hit " if hit else "MISS") if item["answerable"] else "out "
+                print(f"{top:.3f} {mark} {item['question']}")
+    finally:
+        await engine.dispose()
+
+    def accuracy(threshold: float) -> int:
+        return sum((top >= threshold) == answerable for top, answerable in scored)
+
+    candidates = sorted({round(top, 3) for top, _ in scored})
+    best = max(candidates, key=accuracy)
+    print(f"best RAG_MIN_SIMILARITY ≈ {best} ({accuracy(best)}/{len(scored)} correct gate decisions)")
 
 
 if __name__ == "__main__":

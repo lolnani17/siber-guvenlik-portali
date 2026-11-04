@@ -33,7 +33,7 @@ class RetrievedChunk:
     page_start: int
     page_end: int
     content: str
-    similarity: float  # cosine similarity of the vector match, 0 if only keyword-matched
+    similarity: float  # cosine similarity to the question, also for keyword-only matches
     score: float  # fused RRF score used for ordering
 
 
@@ -158,7 +158,6 @@ async def search(
             )
         ).all()
 
-    similarity = {row.id: float(row.similarity) for row in vector_rows}
     fused: dict[UUID, float] = {}
     for ranking in ([row.id for row in vector_rows], [row.id for row in keyword_rows]):
         for rank, chunk_id in enumerate(ranking):
@@ -167,14 +166,20 @@ async def search(
     best = sorted(fused, key=fused.__getitem__, reverse=True)[:top_k]
     if not best:
         return []
+    # Keyword-only candidates need a real cosine score too, or the similarity gate drops them.
     rows = (
         await session.execute(
-            select(Chunk, Document.title)
+            select(
+                Chunk,
+                Document.title,
+                (1 - Chunk.embedding.cosine_distance(query_vector)).label("similarity"),
+            )
             .join(Document, Document.id == Chunk.document_id)
             .where(Chunk.id.in_(best))
         )
     ).all()
-    by_id = {chunk.id: (chunk, title) for chunk, title in rows}
+    by_id = {chunk.id: (chunk, title) for chunk, title, _ in rows}
+    similarity = {chunk.id: float(score) for chunk, _, score in rows}
     return [
         RetrievedChunk(
             chunk_id=chunk_id,
@@ -183,7 +188,7 @@ async def search(
             page_start=by_id[chunk_id][0].page_start,
             page_end=by_id[chunk_id][0].page_end,
             content=by_id[chunk_id][0].content,
-            similarity=similarity.get(chunk_id, 0.0),
+            similarity=similarity[chunk_id],
             score=fused[chunk_id],
         )
         for chunk_id in best

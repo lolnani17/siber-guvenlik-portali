@@ -71,3 +71,15 @@ def test_extract_pdf_pages_returns_one_based_page_numbers(tmp_path: Path):
 
     assert [p.page for p in pages] == [1, 3]  # empty page skipped, numbering preserved
     assert "firewall" in pages[0].text
+
+
+def test_running_headers_and_toc_rows_are_removed():
+    from app.content.parsing import strip_boilerplate
+
+    topics = ["Firewall", "Phishing", "Kriptografi", "Yedekleme", "Denetim", "Risk"]
+    pages = [f"NIST SP 800-12 REV. 1\n{topic} anlatılır\nSayfa {n}" for n, topic in enumerate(topics)]
+    pages[0] += "\n3.3 Chief Information Officer ........................ 14"
+    cleaned = strip_boilerplate(pages)
+
+    assert cleaned[0] == "Firewall anlatılır"
+    assert all("NIST SP" not in text and "Sayfa" not in text for text in cleaned)

@@ -5,6 +5,7 @@ Switching provider or moving to a local model is a configuration change only.
 """
 
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
@@ -60,6 +61,36 @@ def _model_for(task: str, settings: Settings) -> str:
     raise LLMError(f"No model configured for task '{task}'.")
 
 
+OLLAMA_DEFAULT_BASE = "http://localhost:11434"
+
+
+def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
+    """Primary model first, then fallbacks. A local Ollama fallback gets its own base URL and
+    no key, so the tutor keeps working offline or when the provider key is missing."""
+    shared = {"temperature": TASK_TEMPERATURE[task], "max_tokens": settings.llm_max_output_tokens}
+    attempts = []
+    for position, model in enumerate([_model_for(task, settings), *settings.llm_fallback_models]):
+        options = dict(shared)
+        if model.startswith("ollama"):
+            options["num_ctx"] = settings.llm_context_tokens
+            base = settings.llm_api_base if position == 0 else None
+            options["api_base"] = base or OLLAMA_DEFAULT_BASE
+            # Local models are slow on laptops; the cloud timeout would cut lessons short.
+            options["timeout"] = max(settings.llm_timeout_seconds, 180.0)
+        elif settings.llm_api_key is None or not _secret(settings.llm_api_key):
+            # A cloud model without a key can only fail, and LiteLLM takes ~15 s to say so.
+            continue
+        else:
+            options["api_key"] = _secret(settings.llm_api_key)
+            if settings.llm_reasoning_effort:
+                options["reasoning_effort"] = settings.llm_reasoning_effort
+                options["max_tokens"] += settings.llm_reasoning_token_headroom
+            options["api_base"] = settings.llm_api_base
+            options["timeout"] = settings.llm_timeout_seconds
+        attempts.append((model, options))
+    return attempts
+
+
 async def complete(
     messages: list[dict[str, str]],
     task: str,
@@ -68,43 +99,89 @@ async def complete(
     settings: Settings | None = None,
 ) -> Completion:
     settings = settings or get_settings()
-    model = _model_for(task, settings)
     started = time.perf_counter()
-    try:
-        response = await litellm.acompletion(
-            model=model,
-            messages=messages,
-            temperature=TASK_TEMPERATURE[task],
-            max_tokens=settings.llm_max_output_tokens,
-            timeout=settings.llm_timeout_seconds,
-            api_key=_secret(settings.llm_api_key),
-            api_base=settings.llm_api_base,
-            fallbacks=settings.llm_fallback_models or None,
-        )
-    except Exception as exc:  # provider errors vary; never log message content or keys
-        logger.warning("llm_call_failed", task=task, model=model, error=type(exc).__name__)
-        raise LLMError("LLM provider call failed.") from exc
+    for model, options in _attempts(task, settings):
+        try:
+            response = await litellm.acompletion(model=model, messages=messages, **options)
+            break
+        except Exception as exc:  # provider errors vary; never log message content or keys
+            logger.warning("llm_call_failed", task=task, model=model, error=type(exc).__name__)
+    else:
+        raise LLMError("LLM provider call failed.")
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     usage = getattr(response, "usage", None)
     result = Completion(
         text=(response.choices[0].message.content or "").strip(),
-        model=getattr(response, "model", None) or model,
+        model=model,
         prompt_version=prompt_version,
         tokens_in=getattr(usage, "prompt_tokens", None),
         tokens_out=getattr(usage, "completion_tokens", None),
         latency_ms=latency_ms,
     )
+    _log_call(task, result)
+    return result
+
+
+async def stream(
+    messages: list[dict[str, str]],
+    task: str,
+    *,
+    prompt_version: str | None = None,
+    settings: Settings | None = None,
+) -> AsyncIterator[str | Completion]:
+    """Yield text deltas, then one final ``Completion`` with the full text and usage.
+
+    Falls back to the next model only if a model fails before its first token; a failure
+    mid-answer raises, since the student has already seen part of it."""
+    settings = settings or get_settings()
+    started = time.perf_counter()
+    for model, options in _attempts(task, settings):
+        parts: list[str] = []
+        usage = None
+        try:
+            response = await litellm.acompletion(
+                model=model,
+                messages=messages,
+                stream=True,
+                stream_options={"include_usage": True},
+                **options,
+            )
+            async for chunk in response:
+                usage = getattr(chunk, "usage", None) or usage
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    parts.append(delta)
+                    yield delta
+        except Exception as exc:
+            logger.warning("llm_stream_failed", task=task, model=model, error=type(exc).__name__)
+            if parts:
+                raise LLMError("LLM stream broke mid-answer.") from exc
+            continue
+        result = Completion(
+            text="".join(parts).strip(),
+            model=model,
+            prompt_version=prompt_version,
+            tokens_in=getattr(usage, "prompt_tokens", None),
+            tokens_out=getattr(usage, "completion_tokens", None),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        _log_call(task, result)
+        yield result
+        return
+    raise LLMError("LLM provider call failed.")
+
+
+def _log_call(task: str, result: Completion) -> None:
     logger.info(
         "llm_call",
         task=task,
         model=result.model,
-        prompt_version=prompt_version,
+        prompt_version=result.prompt_version,
         tokens_in=result.tokens_in,
         tokens_out=result.tokens_out,
-        latency_ms=latency_ms,
+        latency_ms=result.latency_ms,
     )
-    return result
 
 
 async def embed(texts: list[str], *, settings: Settings | None = None) -> list[list[float]]:

@@ -36,7 +36,14 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
     llm_timeout_seconds: float = 60.0
-    llm_max_output_tokens: int = 800
+    llm_max_output_tokens: int = 1200  # room for a structured lesson
+    # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
+    # Cloud calls get this effort level plus extra token headroom so the lesson is not cut
+    # off before its citations. Empty disables both. Local Ollama calls ignore it.
+    llm_reasoning_effort: str | None = "low"
+    llm_reasoning_token_headroom: int = 1024
+    # Ollama defaults to a small context window that silently truncates the sources.
+    llm_context_tokens: int = 8192
     embedding_model: str = "openai/text-embedding-3-small"
     embedding_dimensions: int = 1024
     embedding_api_key: SecretStr | None = None
