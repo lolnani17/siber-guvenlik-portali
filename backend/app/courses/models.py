@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
@@ -10,12 +10,21 @@ from app.users.models import User
 
 class Course(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "courses"
-    __table_args__ = (UniqueConstraint("code", "term", name="uq_courses_code_term"),)
+    __table_args__ = (
+        UniqueConstraint("code", "term", name="uq_courses_code_term"),
+        Index("ix_courses_owner_user_id", "owner_user_id"),
+    )
 
     code: Mapped[str] = mapped_column(String(50), nullable=False)
     term: Mapped[str] = mapped_column(String(50), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
+    owner_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_courses_owner_user_id_users"),
+        nullable=True,
+    )
 
+    owner: Mapped[User | None] = relationship()
     enrollments: Mapped[list["Enrollment"]] = relationship(back_populates="course")
 
 

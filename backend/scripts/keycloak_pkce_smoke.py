@@ -304,13 +304,27 @@ def _assert_api_results(
     expected_role: str,
     token_subject: str,
     token_roles: set[str],
+    *,
+    read_only: bool,
 ) -> UUID:
     before_snapshot = asyncio.run(_database_snapshot())
     before_profile = asyncio.run(_profile_for_subject(token_subject))
+    if read_only and before_profile is None:
+        raise SmokeTestError(
+            "Read-only mode requires an existing local user profile; no API request was sent."
+        )
     me_status, me_body = _call_api(f"{api_base_url}/api/v1/auth/me", access_token)
     first_profile_status, first_profile = _call_api(f"{api_base_url}/api/v1/me", access_token)
     second_profile_status, second_profile = _call_api(f"{api_base_url}/api/v1/me", access_token)
     anonymous_status, _ = _call_api(f"{api_base_url}/api/v1/me")
+    course_list_path = (
+        "/api/v1/courses/enrolled"
+        if expected_role == "student"
+        else "/api/v1/courses/managed"
+    )
+    course_list_status, course_list_body = _call_api(
+        f"{api_base_url}{course_list_path}", access_token
+    )
     expected_teacher_status = 403 if expected_role == "student" else 200
     teacher_status, _ = _call_api(
         f"{api_base_url}/api/v1/auth/teacher-only",
@@ -322,6 +336,7 @@ def _assert_api_results(
         ("/api/v1/me (first call)", first_profile_status, 200),
         ("/api/v1/me (repeat call)", second_profile_status, 200),
         ("/api/v1/me (no token)", anonymous_status, 401),
+        (course_list_path, course_list_status, 200),
         ("/api/v1/auth/teacher-only", teacher_status, expected_teacher_status),
     ]
     failed = False
@@ -342,6 +357,15 @@ def _assert_api_results(
     ):
         failed = True
         print("FAIL /api/v1/auth/me roles differ from the verified Keycloak token roles.")
+    if course_list_status == 200 and (
+        course_list_body is None
+        or not isinstance(course_list_body.get("items"), list)
+        or not isinstance(course_list_body.get("total"), int)
+    ):
+        failed = True
+        print(f"FAIL {course_list_path} returned an invalid course-list response.")
+    elif course_list_status == 200:
+        print(f"PASS {course_list_path} returned a valid read-only course list.")
 
     first_id = first_profile.get("id") if first_profile is not None else None
     second_id = second_profile.get("id") if second_profile is not None else None
@@ -375,7 +399,7 @@ def _assert_api_results(
     return parsed_first_id
 
 
-def _run_role(role: str, api_base_url: str) -> tuple[UUID, str]:
+def _run_role(role: str, api_base_url: str, *, read_only: bool) -> tuple[UUID, str]:
     settings = get_settings()
     issuer = settings.oidc_issuer_url.rstrip("/")
     issuer_parts = urlsplit(issuer)
@@ -434,14 +458,19 @@ def _run_role(role: str, api_base_url: str) -> tuple[UUID, str]:
 
     token_subject, token_roles = _validate_and_report_claims(access_token, role)
     user_id = _assert_api_results(
-        api_base_url.rstrip("/"), access_token, role, token_subject, token_roles
+        api_base_url.rstrip("/"),
+        access_token,
+        role,
+        token_subject,
+        token_roles,
+        read_only=read_only,
     )
     return user_id, token_subject
 
 
-def run(role: str, api_base_url: str) -> None:
+def run(role: str, api_base_url: str, *, read_only: bool) -> None:
     roles = ("student", "teacher") if role == "both" else (role,)
-    results = [_run_role(test_role, api_base_url) for test_role in roles]
+    results = [_run_role(test_role, api_base_url, read_only=read_only) for test_role in roles]
     if len(results) == 2:
         if results[0][0] == results[1][0] or results[0][1] == results[1][1]:
             raise SmokeTestError("Student and teacher logins did not create separate user profiles.")
@@ -454,10 +483,15 @@ def main() -> int:
     )
     parser.add_argument("--role", choices=("student", "teacher", "both"), required=True)
     parser.add_argument("--api-base-url", default="http://127.0.0.1:8000")
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Require an existing local profile before calling the profile endpoint.",
+    )
     args = parser.parse_args()
 
     try:
-        run(args.role, args.api_base_url)
+        run(args.role, args.api_base_url, read_only=args.read_only)
     except SmokeTestError as exc:
         print(f"Integration test failed: {exc}")
         return 1
