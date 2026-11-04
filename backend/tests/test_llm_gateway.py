@@ -84,3 +84,50 @@ def test_empty_reasoning_effort_disables_it():
     )
     [(_, cloud)] = gateway._attempts("tutor", settings)
     assert "reasoning_effort" not in cloud and cloud["max_tokens"] == 1200
+
+
+@pytest.mark.anyio
+async def test_hanging_cloud_model_leaves_time_for_the_fallback(monkeypatch):
+    import asyncio
+
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/gemini-3.5-flash",
+        llm_api_key="cloud-secret",
+        llm_fallback_models=["ollama_chat/gemma3:4b"],
+        llm_timeout_seconds=0.2,
+        llm_total_timeout_seconds=5,
+    )
+
+    async def acompletion(model, messages, **options):
+        if model.startswith("gemini"):
+            await asyncio.sleep(30)  # hangs instead of failing fast
+        return _response("yerel cevap [1]")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    result = await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert result.model == "ollama_chat/gemma3:4b"
+
+
+@pytest.mark.anyio
+async def test_overall_deadline_skips_remaining_models(monkeypatch):
+    import asyncio
+
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/gemini-3.5-flash",
+        llm_api_key="cloud-secret",
+        llm_fallback_models=["ollama_chat/gemma3:4b"],
+        llm_timeout_seconds=1.5,
+        llm_total_timeout_seconds=1.5,
+    )
+    calls = []
+
+    async def acompletion(model, messages, **options):
+        calls.append(model)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    with pytest.raises(gateway.LLMError):
+        await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert calls == ["gemini/gemini-3.5-flash"]  # no time left to start the local model

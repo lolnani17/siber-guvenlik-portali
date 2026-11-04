@@ -35,7 +35,11 @@ class Settings(BaseSettings):
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
-    llm_timeout_seconds: float = 60.0
+    # Per cloud attempt; short enough that a hanging provider leaves time for the fallback.
+    llm_timeout_seconds: float = 20.0
+    # Whole answer across all attempts. Must stay below TUTOR_PROVIDER_TIMEOUT_SECONDS
+    # (default 45 s); demo.sh raises both for the slow local fallback model.
+    llm_total_timeout_seconds: float = 40.0
     llm_max_output_tokens: int = 1200  # room for a structured lesson
     # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
     # Cloud calls get this effort level plus extra token headroom so the lesson is not cut

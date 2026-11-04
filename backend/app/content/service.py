@@ -123,8 +123,17 @@ async def search(
     top_k = top_k or settings.rag_top_k
     [query_vector] = await gateway.embed([question], settings=settings)
 
-    scope = "d.is_active AND (CAST(:course_id AS uuid) IS NULL OR d.course_id = :course_id)"
-    params = {"course_id": course_id, "limit": CANDIDATES_PER_RETRIEVER}
+    # Vectors from another embedding model live in a different space: comparing them with
+    # this query's vector would rank noise. Re-ingest after changing EMBEDDING_MODEL.
+    scope = (
+        "d.is_active AND d.embedding_model = :embedding_model"
+        " AND (CAST(:course_id AS uuid) IS NULL OR d.course_id = :course_id)"
+    )
+    params = {
+        "course_id": course_id,
+        "embedding_model": settings.embedding_model,
+        "limit": CANDIDATES_PER_RETRIEVER,
+    }
     vector_rows = (
         await session.execute(
             text(
