@@ -1,7 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.schemas import CurrentUser
 from app.courses.models import Course, Enrollment
 from app.courses.schemas import CourseCreate, CourseUpdate
+from app.users.models import User
 
 COURSE_UNIQUE_CONSTRAINT = "uq_courses_code_term"
 
@@ -23,6 +24,21 @@ class CourseForbiddenError(Exception):
 
 class DuplicateCourseError(Exception):
     pass
+
+
+class EnrollmentCourseNotFoundError(Exception):
+    pass
+
+
+class EnrollmentStudentNotFoundError(Exception):
+    pass
+
+
+class DuplicateEnrollmentError(Exception):
+    pass
+
+
+ENROLLMENT_UNIQUE_CONSTRAINT = "uq_enrollments_user_course"
 
 
 def _is_duplicate_course_code(exc: IntegrityError) -> bool:
@@ -174,3 +190,136 @@ async def update_course(
         raise
     await session.refresh(course)
     return course
+
+
+async def _get_manageable_course(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    identity: CurrentUser,
+    owner_user_id: UUID | None,
+) -> Course:
+    statement = select(Course).where(Course.id == course_id)
+    if "admin" not in identity.roles:
+        if "teacher" not in identity.roles or owner_user_id is None:
+            raise EnrollmentCourseNotFoundError
+        statement = statement.where(Course.owner_user_id == owner_user_id)
+    course = (await session.execute(statement)).scalar_one_or_none()
+    if course is None:
+        raise EnrollmentCourseNotFoundError
+    return course
+
+
+async def create_enrollment(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    student_user_id: UUID,
+    identity: CurrentUser,
+    owner_user_id: UUID | None,
+    verify_student: Callable[[str], Awaitable[None]],
+) -> Enrollment:
+    await _get_manageable_course(
+        session,
+        course_id=course_id,
+        identity=identity,
+        owner_user_id=owner_user_id,
+    )
+    if "admin" not in identity.roles and "teacher" not in identity.roles:
+        raise CourseForbiddenError
+
+    student = (
+        await session.execute(
+            select(User).where(User.id == student_user_id, User.keycloak_sub.is_not(None))
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise EnrollmentStudentNotFoundError
+    verified_student_id = student.id
+    keycloak_sub = student.keycloak_sub
+    await session.rollback()
+    await verify_student(keycloak_sub)
+
+    statement = (
+        insert(Enrollment)
+        .values(user_id=verified_student_id, course_id=course_id)
+        .on_conflict_do_nothing(constraint=ENROLLMENT_UNIQUE_CONSTRAINT)
+        .returning(Enrollment)
+    )
+    try:
+        enrollment = (await session.execute(statement)).scalar_one_or_none()
+        if enrollment is None:
+            await session.rollback()
+            raise DuplicateEnrollmentError
+        await session.commit()
+        return enrollment
+    except IntegrityError as exc:
+        await session.rollback()
+        raise EnrollmentCourseNotFoundError from exc
+
+
+async def list_course_students(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    identity: CurrentUser,
+    owner_user_id: UUID | None,
+    limit: int,
+    offset: int,
+) -> tuple[Sequence[tuple[Enrollment, User]], int]:
+    await _get_manageable_course(
+        session,
+        course_id=course_id,
+        identity=identity,
+        owner_user_id=owner_user_id,
+    )
+    if "admin" not in identity.roles and "teacher" not in identity.roles:
+        raise CourseForbiddenError
+
+    count = (
+        await session.execute(
+            select(func.count()).select_from(Enrollment).where(Enrollment.course_id == course_id)
+        )
+    ).scalar_one()
+    result = await session.execute(
+        select(Enrollment, User)
+        .join(User, User.id == Enrollment.user_id)
+        .where(Enrollment.course_id == course_id)
+        .order_by(Enrollment.created_at, Enrollment.user_id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return result.all(), count
+
+
+async def delete_enrollment(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    student_user_id: UUID,
+    identity: CurrentUser,
+    owner_user_id: UUID | None,
+) -> None:
+    await _get_manageable_course(
+        session,
+        course_id=course_id,
+        identity=identity,
+        owner_user_id=owner_user_id,
+    )
+    if "admin" not in identity.roles and "teacher" not in identity.roles:
+        raise CourseForbiddenError
+
+    statement = (
+        delete(Enrollment)
+        .where(Enrollment.course_id == course_id, Enrollment.user_id == student_user_id)
+        .returning(Enrollment.id)
+    )
+    try:
+        deleted = (await session.execute(statement)).scalar_one_or_none()
+        if deleted is None:
+            await session.rollback()
+            raise EnrollmentStudentNotFoundError
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise

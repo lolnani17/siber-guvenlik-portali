@@ -44,3 +44,29 @@ class CourseList(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class EnrollmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    student_user_id: UUID
+
+
+class EnrollmentRead(BaseModel):
+    id: UUID
+    course_id: UUID
+    student_user_id: UUID
+    enrolled_at: datetime
+
+
+class EnrolledStudentRead(BaseModel):
+    student_user_id: UUID
+    display_name: str
+    enrolled_at: datetime
+
+
+class EnrollmentList(BaseModel):
+    items: list[EnrolledStudentRead]
+    total: int
+    limit: int
+    offset: int

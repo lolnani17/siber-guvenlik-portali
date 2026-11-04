@@ -48,6 +48,40 @@ Realm istemcileri ve OIDC sözleşmesi:
 - `portal-api`: FastAPI için bearer-only resource/audience istemcisi. Web istemcisinin access token'ına `portal-api` audience mapper'ı `aud` claim'ini ekler.
 - Realm rolleri: `student`, `teacher`, `admin`.
 
+Enrollment API'si için mevcut realm'de ayrı bir `portal-enrollment-reader`
+confidential client oluşturun ve **Service accounts roles** özelliğini açın.
+Client'ın service-account kullanıcısına yalnızca `realm-management > view-users`
+rolünü atayın. `manage-users`, `realm-admin` veya başka yönetim rolleri
+gerekmiyor. Portal, kayıt hedefinin Keycloak `sub` değeri (Admin API user ID)
+üzerinden kullanıcıyı okur, `enabled` durumunu ve
+`role-mappings/realm/composite` ile etkin `student` realm rolünü doğrular.
+API bu kontrollerden biri başarısızsa enrollment oluşturmaz; Keycloak
+erişilemez/yetkisiz ise `503` döner.
+
+Client kimliği ve secret'ını sadece repo kökündeki gitignore kapsamındaki
+`.env` dosyasına ekleyin; değerleri paylaşmayın veya loglamayın:
+
+```dotenv
+KEYCLOAK_ADMIN_CLIENT_ID=portal-enrollment-reader
+KEYCLOAK_ADMIN_CLIENT_SECRET=<yerel-client-secret>
+```
+
+`.env.example` yalnızca örnek yer tutucu içerir. Var olan realm'i silmeyin ya
+da yeniden import etmeyin; client mevcut realm'e eklenir. Service-account
+yetkisini Keycloak Admin API'de salt okunur iki GET çağrısıyla sınayın.
+`view-users` bu çağrıları yetkilendirmiyorsa ilave rolü otomatik atamayın;
+önce gerekli dar yetkiyi ayrıca değerlendirin.
+
+Enrollment uçları:
+
+- `POST /api/v1/courses/{course_id}/enrollments` — sahip öğretmen/admin, gövdede `student_user_id`.
+- `GET /api/v1/courses/{course_id}/enrollments` — sahip öğretmen/admin; yalnızca öğrenci ID'si, görünen adı ve kayıt zamanı.
+- `DELETE /api/v1/courses/{course_id}/enrollments/{student_user_id}` — sahip öğretmen/admin.
+
+Öğrenci erişimi mevcut `GET /api/v1/courses/enrolled` ucundan devam eder.
+Enrollment işlemleri mevcut `uq_enrollments_user_course` kısıtını kullanır;
+şema değişikliği veya yeni migration gerekmez.
+
 ### FastAPI access-token doğrulaması
 
 Backend ayarları `.env` içindeki `OIDC_ISSUER_URL` ve `OIDC_AUDIENCE` değerlerinden gelir (varsayılanlar sırasıyla `http://localhost:8080/realms/siber-portal` ve `portal-api`). API OIDC discovery belgesini issuer URL'sinden alır, discovery issuer'ını yapılandırmayla eşleştirir ve JWKS URI'sinin aynı origin'de olmasını şart koşar. JWT imza algoritması yalnızca `RS256` olarak izinlidir. İmza, `iss`, `aud` ve zorunlu `exp`, `iat`, `sub` claim'leri doğrulanır; varsa `nbf` de doğrulanır. Realm rolleri `realm_access.roles` alanından okunur. Geçersiz/eksik token `401`, geçerli fakat yetersiz rol `403`, OIDC/JWKS erişim sorunu `503` döndürür. Token'lar veya parolalar loglanmaz.
