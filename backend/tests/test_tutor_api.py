@@ -320,7 +320,11 @@ def test_concurrent_idempotent_requests_call_provider_once(tutor_scenario):
                     rate_per_day=1000, timeout_seconds=5, pending_lease_seconds=90,
                     max_context_chars=20_000)
         first_task = asyncio.create_task(submit())
-        await asyncio.wait({first_task}, timeout=5)
+        # Wait until the first request is inside the provider (not until it finishes: it is
+        # blocked there, and waiting the full provider timeout made the test race it).
+        entered = asyncio.create_task(provider.entered.wait())
+        await asyncio.wait({first_task, entered}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+        entered.cancel()
         if first_task.done():
             first_task.result()
         assert provider.entered.is_set(), "first request did not reach provider"
