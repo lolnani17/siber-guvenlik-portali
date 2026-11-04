@@ -4,9 +4,9 @@ Kısa tutulur: her karar için ne, neden, nasıl geri alınır. Mimari kararlar 
 
 ## İlk sürüm kapsamı (4 Kas 2026)
 
-**Var:** öğrenci giriş yapar, sohbet ekranında soru sorar veya konu anlattırır; tutor ders kaynağına dayalı, kaynak ve sayfa gösteren Türkçe cevap verir; kaynakta yoksa "Ders kaynaklarında bu konuda bilgi bulamadım." der. Kaynaklar komut satırından yüklenir.
+**Var:** öğrenci giriş yapar, kayıtlı olduğu dersin sohbetinde soru sorar veya konu anlattırır; tutor ders kaynağına dayalı, kaynak ve sayfa gösteren Türkçe cevap verir; kaynakta yoksa "Ders kaynaklarında bu konuda bilgi bulamadım." der. Kaynaklar komut satırından yüklenir.
 
-**Yok (sonra):** quiz, ödev, hocanın sesi/videosu/üslubu, hocanın kendi PDF yükleme ekranı, konuşma geçmişinin saklanması, internete açık sunucu, ders bazında erişim kontrolü.
+**Yok (sonra):** quiz, ödev, hocanın sesi/videosu/üslubu, hocanın kendi PDF yükleme ekranı, internete açık sunucu.
 
 **Demo:** sınıfta ekibin kendi makinesinde, hosting yok.
 
@@ -17,9 +17,9 @@ Kısa tutulur: her karar için ne, neden, nasıl geri alınır. Mimari kararlar 
 | K1 | Cevaplar API'den: `gemini/gemini-3.5-flash` (ekip kararı 4 Kas'ta `gemini-2.5-flash` idi; o model yeni anahtarlara kapalı). Yedekler sırayla: `gemini/gemini-3.5-flash-lite` (Google'ın 503 "yoğunluk" hatası için), sonra yerel Ollama `gemma3:4b` (internet yoksa). Birincil model ilk kelimeden önce hata verirse sıradaki otomatik devreye girer. `qwen2.5:3b` elendi: tekrar döngüsüne giriyor ve kaynak dışı bilgi uyduruyordu. | Gemini'nin ücretsiz anahtarı kart istemez ve hızlıdır. Yerel model 8 GB RAM'de 30–90 sn sürüyor, ama internetsiz demo için güvence. Ücretsiz katmanda Google verileri model geliştirmede kullanabilir; gönderilen yalnızca ders kaynağı ve soru, öğrenci kimliği gönderilmez. | `.env` içinde `LLM_TUTOR_MODEL` / `LLM_FALLBACK_MODELS` |
 | K2 | Embedding `ollama/bge-m3`, 1024 boyut. | Ücretsiz, çok dilli (Türkçe soru → İngilizce kaynak). | Model değişirse kaynaklar yeniden yüklenir (`ingest_pdf.py`). |
 | K3 | Hocanın kitapları gelene kadar test kaynağı NIST SP 800-12r1 (kamu malı). | Kalite ölçümüne şimdiden başlamak için. | Belge `is_active=false` yapılır veya silinir. |
-| K4 | Sadece `documents` ve `chunks` tabloları (migration 0002). Konuşma saklanmaz; geçmişi istemci gönderir (en fazla 12 tur). | Öğrenci verisi saklanmaz, şema küçük kalır. | Migration downgrade |
-| K5 | Giriş yapmış her kullanıcı sorabilir; ders erişim kontrolü yok. | `users` tablosunda Keycloak `sub` alanı yok (B-04). | B-04 gelince `course_id` için üyelik kontrolü eklenir. |
-| K6 | Cevap yazıldıkça gösterilir (SSE, ayrı uç nokta); `/tutor/ask` kalır. | Yerel model yavaş; ilk kelime 5 sn içinde görünmeli. | Yeni uç nokta kaldırılır. |
+| K4 | RAG için yalnızca `documents` ve `chunks` tabloları (migration `0005_content`). Konuşmaları B'nin `tutor_api` modülü saklar (`tutor_conversations`, `tutor_messages`); RAG kendi geçmiş tablosunu tutmaz. | Konuşma kalıcılığı, kota ve idempotency B'nin alanı (handover §4). İlk sürümde konuşma saklanmıyordu; PR #5 ile değişti. | Migration downgrade |
+| K5 | Ders erişimi `tutor_api` tarafından kontrol edilir (öğrenci rolü + aktif kayıt); RAG yalnızca o derse bağlı belgelerde arar. | B-04 (`users.keycloak_sub`) ve kayıt yönetimi PR #2–#4 ile geldi. | — |
+| K6 | Akışlı cevap (SSE) şimdilik yok; cevap `tutor_api`'nin JSON / 202 + polling düzeniyle gelir. `gateway.stream` korunur. | Tutor HTTP API'si B'nin; sözleşme v1 JSON (§7). İlk sürümdeki ayrı `/tutor/ask/stream` uç noktası, iki paralel API olmasın diye kaldırıldı. | Sözleşmenin akış sürümü B ile birlikte tasarlanır; sesli ikizde cümle bazlı TTS için gerekecek. |
 | K7 | B ve C alanındaki değişiklikler ayrı PR ile açılır, ilgili kişi reviewer olur. | Roadmap kuralı. | PR kapatılır. |
 | K8 | Kısa takip sorularında (≤8 kelime) arama, önceki kullanıcı sorusuyla birlikte yapılır; geçmişteki eski `[n]` işaretleri silinir. | "Daha detaylı anlat" kendi başına konu içermiyor; eski numaralar yeni kaynaklarla karışıyordu. | `FOLLOW_UP_MAX_WORDS` |
 | K9 | Model cevabında geçerli `[n]` kaynak işareti yoksa öğrenciye "bulamadım" gösterilir. `[1, 2]` biçimi de tanınır. | Küçük modeller kaynakta olmayan konuları (ör. SQL injection) genel bilgiden anlatıyordu; kaynaksız cevap doğrulanamaz. | `tutor/service.py::finalize` |
@@ -28,6 +28,7 @@ Kısa tutulur: her karar için ne, neden, nasıl geri alınır. Mimari kararlar 
 | K12 | Web uygulaması Next.js 16, Keycloak'a PKCE ile bağlanır (`oidc-client-ts`, token yalnızca sekme ömrü boyunca `sessionStorage`'da). API'ye Next.js `rewrites` ile aynı kökenden gidilir. | Tarayıcıda gizli anahtar yok; CORS ayarı gerekmez; sekme kapanınca oturum biter (ortak sınıf bilgisayarı). | `frontend/` |
 | K13 | Realm'deki audience mapper anahtarı `access.token.claim` olarak düzeltildi (B alanı). | Eski anahtar yüzünden token'da `aud=portal-api` yoktu, tüm API çağrıları 401 dönüyordu. | Tek satır; `seed-demo-users.sh` mevcut kurulumları da onarır. |
 | K14 | Bulut modellerine `reasoning_effort=low` ve çıktı sınırına +1024 token düşünme payı verilir (`LLM_REASONING_EFFORT`, `LLM_REASONING_TOKEN_HEADROOM`); yerel modele verilmez. | Gemini 3 cevaptan önce gizli "düşünme" yapıyor ve bu token'lar 1200'lük sınırı yiyordu. Değerlendirmede 7 hatanın 6'sı buydu: metin kaynak işaretinden önce kesilince K9 kuralı "bulamadım" gösterdi. | `.env` içinde `LLM_REASONING_EFFORT=` (boş) |
+| K15 | RAG, B'nin `TutorProvider` portuna adapter olarak bağlanır (`app/tutor/provider.py`, `TUTOR_PROVIDER_MODE=rag`). Cevaptaki `[n]` işaretleri atıf listesinin sırasına göre 1..k yeniden numaralanır. Üç mod (`explain_topic`, `answer_question`, `practice_question`) prompt v3'e sunucu etiketi olarak gider. | Handover §6: A ayrı HTTP sunucusu veya uç nokta açmaz. `SourceReference` sıra numarası taşımadığı için numaralar listeyle eşleşmeliydi. | `TUTOR_PROVIDER_MODE=unconfigured` |
 
 ## Başarı ölçütleri (demo makinesinde)
 

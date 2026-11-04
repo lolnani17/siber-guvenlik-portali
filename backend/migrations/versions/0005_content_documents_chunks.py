@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0002_content"
-down_revision: str | None = "0001_initial"
+revision: str = "0005_content"
+down_revision: str | None = "0004_tutor_conversations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

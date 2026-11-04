@@ -24,6 +24,12 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     application = FastAPI(title=settings.app_name, lifespan=lifespan)
+    if settings.tutor_provider_mode == "rag":
+        # Imported only when enabled: the RAG stack pulls in LiteLLM.
+        from app.db.session import SessionFactory
+        from app.tutor.provider import RagTutorProvider
+
+        application.state.tutor_provider = RagTutorProvider(SessionFactory)
 
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):

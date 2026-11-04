@@ -131,7 +131,7 @@ python scripts/ask.py "SQL injection nedir?" --show-sources
 python scripts/run_eval.py evals/rag_eval.jsonl
 ```
 
-API: `POST /api/v1/tutor/ask` ve akışlı `POST /api/v1/tutor/ask/stream` ([sözleşme](docs/contracts/tutor.md)). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
+Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
 Kurulum doğrulama:
 
