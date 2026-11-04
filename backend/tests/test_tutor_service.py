@@ -138,4 +138,3 @@ def test_old_citation_marks_are_removed_from_history():
     history = [{"role": "assistant", "content": "Oltalama saldırısıdır [1][2]."}]
     messages = service.build_messages("Örnek ver", [_chunk()], history)
     assert messages[1] == {"role": "assistant", "content": "Oltalama saldırısıdır ."}
-

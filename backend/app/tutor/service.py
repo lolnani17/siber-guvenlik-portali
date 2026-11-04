@@ -156,4 +156,3 @@ async def answer_question(
         settings=settings,
     )
     return finalize(completion, sources)
-
