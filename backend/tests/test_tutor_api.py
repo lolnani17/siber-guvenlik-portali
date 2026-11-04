@@ -399,3 +399,29 @@ def test_http_202_and_pending_polling_contract(tutor_scenario, monkeypatch):
     assert response.json()["assistant_message_id"]
     assert polled.status_code == 200
     assert any(item["status"] == "pending" for item in polled.json()["items"])
+
+
+def test_messages_are_ordered_by_turn_and_paginate_without_gaps(tutor_scenario):
+    # A turn's user and assistant rows are written in one transaction and share created_at,
+    # so the order must come from (turn_index, role), not from the random UUID.
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        conversation = client.post(
+            "/api/v1/tutor/conversations", json={"course_id": str(tutor_scenario.course_id)}
+        ).json()
+        url = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        for n in range(1, 4):
+            sent = client.post(url, json={"client_request_id": str(uuid4()),
+                                          "mode": "answer_question", "content": f"Soru {n}"})
+            assert sent.status_code == 201
+        full = client.get(url).json()["items"]
+        first_page = client.get(url, params={"limit": 4}).json()
+        second_page = client.get(
+            url, params={"limit": 4, "before_id": first_page["next_before_id"]}
+        ).json()
+
+    expected = [(t, r) for t in (1, 2, 3) for r in ("user", "assistant")]
+    assert [(m["turn_index"], m["role"]) for m in full] == expected
+    assert [(m["turn_index"], m["role"]) for m in first_page["items"]] == expected[2:]
+    assert first_page["next_before_id"] == first_page["items"][0]["id"]
+    assert [(m["turn_index"], m["role"]) for m in second_page["items"]] == expected[:2]
+    assert second_page["next_before_id"] is None
