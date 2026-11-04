@@ -1,8 +1,10 @@
 import json
 import threading
 import time
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import deps as auth_deps
 from app.core.config import Settings, get_settings
+from app.db.session import get_db_session
 from app.main import app
 
 API_AUDIENCE = "portal-api"
@@ -204,5 +207,58 @@ def test_unsupported_algorithm_returns_401(make_token) -> None:
 
     with TestClient(app) as client:
         response = client.get("/api/v1/auth/me", headers=bearer(token))
+
+    assert response.status_code == 401
+
+
+def test_get_my_profile_provisions_authenticated_identity(make_token) -> None:
+    class Result:
+        def __init__(self, user):
+            self.user = user
+
+        def scalar_one_or_none(self):
+            return self.user
+
+    class FakeSession:
+        async def execute(self, statement):
+            from app.users.models import User
+
+            params = statement.compile().params
+            return Result(
+                User(
+                    id=uuid4(),
+                    keycloak_sub=params["keycloak_sub"],
+                    display_name=params["display_name"],
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+
+        async def commit(self):
+            pass
+
+    async def fake_session():
+        yield FakeSession()
+
+    app.dependency_overrides[get_db_session] = fake_session
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/v1/me",
+                headers=bearer(make_token(roles=["teacher"])),
+                params={"user_id": str(uuid4()), "role": "admin"},
+            )
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    assert response.status_code == 200
+    assert response.json()["display_name"] == "test-student"
+    assert response.json()["roles"] == ["teacher"]
+    assert "keycloak_sub" not in response.json()
+
+
+def test_get_my_profile_requires_authentication() -> None:
+    with TestClient(app) as client:
+        response = client.get("/api/v1/me")
 
     assert response.status_code == 401

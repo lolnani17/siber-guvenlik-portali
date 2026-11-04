@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -15,9 +16,12 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
+from uuid import UUID
 from urllib.parse import urlsplit
 
 import jwt
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.auth.deps import ALLOWED_JWT_ALGORITHMS, OIDCConfigurationError, get_jwks_client
 from app.core.config import get_settings
@@ -28,7 +32,8 @@ CALLBACK_PORT = 3000
 CALLBACK_PATH = "/oidc/callback"
 CALLBACK_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
 OIDC_TIMEOUT_SECONDS = 10
-LOGIN_TIMEOUT_SECONDS = 180
+LOGIN_TIMEOUT_SECONDS = 600
+EXPECTED_USERNAMES = {"student": "test_student", "teacher": "test_teacher"}
 
 
 class SmokeTestError(Exception):
@@ -157,7 +162,7 @@ def _exchange_code(
     return access_token
 
 
-def _validate_and_report_claims(access_token: str, expected_role: str) -> None:
+def _validate_and_report_claims(access_token: str, expected_role: str) -> tuple[str, set[str]]:
     settings = get_settings()
     try:
         header = jwt.get_unverified_header(access_token)
@@ -187,6 +192,13 @@ def _validate_and_report_claims(access_token: str, expected_role: str) -> None:
     roles = realm_access.get("roles", []) if isinstance(realm_access, dict) else []
     token_audience = claims["aud"]
     audiences = token_audience if isinstance(token_audience, list) else [token_audience]
+    username = claims.get("preferred_username")
+    expected_username = EXPECTED_USERNAMES[expected_role]
+    if username != expected_username:
+        raise SmokeTestError(
+            f"The signed token username does not match {expected_username}; "
+            "choose the requested account in the Keycloak browser."
+        )
     if (
         not isinstance(roles, list)
         or any(not isinstance(role, str) for role in roles)
@@ -199,6 +211,8 @@ def _validate_and_report_claims(access_token: str, expected_role: str) -> None:
     print(f"Token issuer: {claims['iss']}")
     print(f"Token audience: {', '.join(audiences)}")
     print(f"Expected realm role present: {expected_role}")
+    print(f"Signed Keycloak username matches: {expected_username}")
+    return claims["sub"], set(roles)
 
 
 def _require_same_origin(issuer: str, endpoint: str, label: str) -> None:
@@ -216,10 +230,13 @@ def _require_same_origin(issuer: str, endpoint: str, label: str) -> None:
         raise SmokeTestError(f"Keycloak {label} must use the configured issuer origin.")
 
 
-def _call_api(url: str, access_token: str) -> tuple[int, dict[str, Any] | None]:
+def _call_api(url: str, access_token: str | None = None) -> tuple[int, dict[str, Any] | None]:
+    headers = {"Accept": "application/json"}
+    if access_token is not None:
+        headers["Authorization"] = f"Bearer {access_token}"
     request = urllib.request.Request(
         url,
-        headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=OIDC_TIMEOUT_SECONDS) as response:
@@ -231,9 +248,70 @@ def _call_api(url: str, access_token: str) -> tuple[int, dict[str, Any] | None]:
         raise SmokeTestError("The local API could not be reached or returned invalid JSON.") from exc
 
 
-def _assert_api_results(api_base_url: str, access_token: str, role: str) -> None:
+async def _database_snapshot() -> dict[UUID, tuple[str | None, str, Any, Any]]:
+    from app.users.models import User
+
+    engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(
+                select(
+                    User.id,
+                    User.keycloak_sub,
+                    User.display_name,
+                    User.created_at,
+                    User.updated_at,
+                )
+            )
+            return {
+                row.id: (row.keycloak_sub, row.display_name, row.created_at, row.updated_at)
+                for row in result
+            }
+    except Exception as exc:
+        raise SmokeTestError("Could not safely read user profiles from the configured database.") from exc
+    finally:
+        await engine.dispose()
+
+
+async def _profile_for_subject(subject: str) -> tuple[UUID, str | None] | None:
+    from app.users.models import User
+
+    engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(
+                select(User.id, User.keycloak_sub).where(User.keycloak_sub == subject)
+            )
+            row = result.one_or_none()
+            return (row.id, row.keycloak_sub) if row is not None else None
+    except Exception as exc:
+        raise SmokeTestError("Could not verify the portal profile in the configured database.") from exc
+    finally:
+        await engine.dispose()
+
+
+def _assert_existing_profiles_preserved(
+    before: dict[UUID, tuple[str | None, str, Any, Any]],
+    after: dict[UUID, tuple[str | None, str, Any, Any]],
+) -> None:
+    if any(after.get(user_id) != old_profile for user_id, old_profile in before.items()):
+        raise SmokeTestError("An existing PostgreSQL user profile changed during provisioning.")
+
+
+def _assert_api_results(
+    api_base_url: str,
+    access_token: str,
+    expected_role: str,
+    token_subject: str,
+    token_roles: set[str],
+) -> UUID:
+    before_snapshot = asyncio.run(_database_snapshot())
+    before_profile = asyncio.run(_profile_for_subject(token_subject))
     me_status, me_body = _call_api(f"{api_base_url}/api/v1/auth/me", access_token)
-    expected_teacher_status = 403 if role == "student" else 200
+    first_profile_status, first_profile = _call_api(f"{api_base_url}/api/v1/me", access_token)
+    second_profile_status, second_profile = _call_api(f"{api_base_url}/api/v1/me", access_token)
+    anonymous_status, _ = _call_api(f"{api_base_url}/api/v1/me")
+    expected_teacher_status = 403 if expected_role == "student" else 200
     teacher_status, _ = _call_api(
         f"{api_base_url}/api/v1/auth/teacher-only",
         access_token,
@@ -241,6 +319,9 @@ def _assert_api_results(api_base_url: str, access_token: str, role: str) -> None
 
     checks = [
         ("/api/v1/auth/me", me_status, 200),
+        ("/api/v1/me (first call)", first_profile_status, 200),
+        ("/api/v1/me (repeat call)", second_profile_status, 200),
+        ("/api/v1/me (no token)", anonymous_status, 401),
         ("/api/v1/auth/teacher-only", teacher_status, expected_teacher_status),
     ]
     failed = False
@@ -249,16 +330,52 @@ def _assert_api_results(api_base_url: str, access_token: str, role: str) -> None
         print(f"{'PASS' if passed else 'FAIL'} {path}: HTTP {actual} (expected {expected})")
         failed = failed or not passed
 
-    returned_roles = me_body.get("roles") if me_body is not None else None
-    if me_status == 200 and (not isinstance(returned_roles, list) or role not in returned_roles):
+    returned_roles = first_profile.get("roles") if first_profile is not None else None
+    if first_profile_status == 200 and (
+        not isinstance(returned_roles, list) or set(returned_roles) != token_roles
+    ):
         failed = True
-        print("FAIL /api/v1/auth/me role response does not match the signed token claim.")
+        print("FAIL /api/v1/me roles differ from the verified Keycloak token roles.")
+    auth_roles = me_body.get("roles") if me_body is not None else None
+    if me_status == 200 and (
+        not isinstance(auth_roles, list) or set(auth_roles) != token_roles
+    ):
+        failed = True
+        print("FAIL /api/v1/auth/me roles differ from the verified Keycloak token roles.")
+
+    first_id = first_profile.get("id") if first_profile is not None else None
+    second_id = second_profile.get("id") if second_profile is not None else None
+    try:
+        parsed_first_id = UUID(first_id) if isinstance(first_id, str) else None
+        parsed_second_id = UUID(second_id) if isinstance(second_id, str) else None
+    except ValueError:
+        parsed_first_id = parsed_second_id = None
+    if parsed_first_id is None or parsed_first_id != parsed_second_id:
+        failed = True
+        print("FAIL repeated /api/v1/me calls did not return the same PostgreSQL user ID.")
+    else:
+        print("PASS repeated /api/v1/me calls returned the same PostgreSQL user ID.")
+
+    profile = asyncio.run(_profile_for_subject(token_subject))
+    if profile is None or profile[1] != token_subject or profile[0] != parsed_first_id:
+        failed = True
+        print("FAIL database keycloak_sub or user ID does not match the verified token/profile.")
+    elif before_profile is None:
+        print("PASS newly provisioned keycloak_sub matches the verified token subject.")
+    else:
+        print("PASS existing subject is linked to the same PostgreSQL profile.")
+
+    after_snapshot = asyncio.run(_database_snapshot())
+    _assert_existing_profiles_preserved(before_snapshot, after_snapshot)
+    print("PASS all pre-existing PostgreSQL user profiles were preserved.")
 
     if failed:
         raise SmokeTestError("One or more local API integration checks failed.")
+    assert parsed_first_id is not None
+    return parsed_first_id
 
 
-def run(role: str, api_base_url: str) -> None:
+def _run_role(role: str, api_base_url: str) -> tuple[UUID, str]:
     settings = get_settings()
     issuer = settings.oidc_issuer_url.rstrip("/")
     issuer_parts = urlsplit(issuer)
@@ -298,10 +415,15 @@ def run(role: str, api_base_url: str) -> None:
             "state": state,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
+            "login_hint": EXPECTED_USERNAMES[role],
             "prompt": "login",
         }
     )
     authorization_url = f"{authorization_endpoint}?{parameters}"
+    print(
+        f"PKCE sign-in for {EXPECTED_USERNAMES[role]}; "
+        "enter credentials only in the Keycloak browser page."
+    )
     authorization_code = _get_authorization_code(authorization_url, state)
     access_token = _exchange_code(
         token_endpoint,
@@ -310,15 +432,27 @@ def run(role: str, api_base_url: str) -> None:
         WEB_CLIENT_ID,
     )
 
-    _validate_and_report_claims(access_token, role)
-    _assert_api_results(api_base_url.rstrip("/"), access_token, role)
+    token_subject, token_roles = _validate_and_report_claims(access_token, role)
+    user_id = _assert_api_results(
+        api_base_url.rstrip("/"), access_token, role, token_subject, token_roles
+    )
+    return user_id, token_subject
+
+
+def run(role: str, api_base_url: str) -> None:
+    roles = ("student", "teacher") if role == "both" else (role,)
+    results = [_run_role(test_role, api_base_url) for test_role in roles]
+    if len(results) == 2:
+        if results[0][0] == results[1][0] or results[0][1] == results[1][1]:
+            raise SmokeTestError("Student and teacher logins did not create separate user profiles.")
+        print("PASS test_student and test_teacher resolve to separate PostgreSQL profiles.")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Locally test Keycloak PKCE access tokens against the FastAPI auth endpoints."
     )
-    parser.add_argument("--role", choices=("student", "teacher"), required=True)
+    parser.add_argument("--role", choices=("student", "teacher", "both"), required=True)
     parser.add_argument("--api-base-url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
 
