@@ -133,6 +133,14 @@ python scripts/run_eval.py evals/rag_eval.jsonl
 
 Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
+### Sınıf demosu (macOS / Linux)
+
+```sh
+sh scripts/demo.sh
+```
+
+Betik veritabanı ve Keycloak'ı açar, modelleri kontrol eder, migration'ları çalıştırır, `ogrenci1` (öğrenci) ve `hoca` (öğretmen) hesaplarını `.env` içindeki `DEMO_USER_PASSWORD` ile oluşturur, `SG-DEMO` dersini kurar (öğrenci kaydı ve yüklü kaynaklar derse bağlanır), API'yi RAG modunda (:8000) ve web uygulamasını (:3000) başlatır. Ctrl+C ile durur; konteynerler ve veriler kalır. Ayrıntılı kontrol listesi: [docs/demo.md](docs/demo.md). Kararlar: [docs/decisions.md](docs/decisions.md). Web uygulaması: [frontend/README.md](frontend/README.md).
+
 Kurulum doğrulama:
 
 ```powershell
