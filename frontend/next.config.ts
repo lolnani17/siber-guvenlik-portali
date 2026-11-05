@@ -50,13 +50,6 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
-  // A course opens on its only real screen until the demo screens are approved.
-  async redirects() {
-    return [
-      { source: "/ders/:courseId", destination: "/ders/:courseId/tutor", permanent: false },
-      { source: "/hoca/:courseId", destination: "/hoca/:courseId/ogrenciler", permanent: false },
-    ];
-  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },

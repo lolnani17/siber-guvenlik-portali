@@ -25,15 +25,27 @@ Yazı tipleri (`@fontsource-variable/newsreader`, `@fontsource-variable/hanken-g
 
 ## Ekranlar
 
-Girişten sonra rol yönlendirir: `teacher`/`admin` → `/hoca`, diğerleri → `/dersler`. Bu sürümde mock ekran yoktur; quiz, analitik, geri bildirim, rıza ve ses/avatar ekranları ilk RAG demosunun kapsamı dışındadır.
+Girişten sonra rol yönlendirir: `teacher`/`admin` → `/hoca`, diğerleri → `/dersler`.
 
 | Ekran | Yol | API |
 | --- | --- | --- |
 | Giriş / çıkış | `/`, `/callback` | Keycloak Authorization Code + PKCE, `GET /api/v1/me` |
 | Derslerin (öğrenci) | `/dersler`; tek ders varsa doğrudan açılır, ders yoksa öğrencinin portal ID'sini gösterir | `GET /api/v1/courses/enrolled` |
-| AI Tutor (Soru sor / Konu anlat / Alıştırma) | `/ders/[id]/tutor` (`/ders/[id]` buraya yönlenir) | `GET /courses/{id}`, `GET/POST /tutor/conversations`, `GET/POST .../messages` |
+| AI Tutor (Soru sor / Konu anlat / Alıştırma) | `/ders/[id]/tutor` | `GET /courses/{id}`, `GET/POST /tutor/conversations`, `GET/POST .../messages` |
 | Derslerim (hoca) | `/hoca`; ders oluşturma dahil | `GET /courses/managed`, `POST /courses` |
-| Öğrenciler (hoca) | `/hoca/[id]/ogrenciler` (`/hoca/[id]` buraya yönlenir); portal kullanıcı ID'si (UUID) ile ekleme, onaylı çıkarma | `GET/POST/DELETE /courses/{id}/enrollments` |
+| Öğrenciler (hoca) | `/hoca/[id]/ogrenciler`; portal kullanıcı ID'si (UUID) ile ekleme, onaylı çıkarma | `GET/POST/DELETE /courses/{id}/enrollments` |
+
+### Örnek veri ekranları
+
+Bu ekranların backend'i yok; ilk RAG demosunun kapsamı dışındadır ve ekip onayıyla eklenir. Verileri yalnızca `lib/mocks/demo.ts`'dedir, her sayfada "Örnek veri: henüz backend'e bağlı değil" uyarısı görünür ve API hatasında hiçbir ekran bu veriye düşmez.
+
+| Ekran | Yol |
+| --- | --- |
+| Ders ana sayfası (quiz özeti, önerilen konular) | `/ders/[id]` |
+| Quiz ve sonuç | `/ders/[id]/quiz`, `/ders/[id]/quiz/sonuc` |
+| Gelişimim | `/ders/[id]/gelisim` |
+| Ders özeti (hoca, sınıf analitiği) | `/hoca/[id]` |
+| Hocayla ders | `/ders/[id]/hocayla-ders`; avatar yalnız yer tutucu, konu isteği gerçek Tutor'a `?mod=explain_topic&q=` ile gider. Hocanın ses/görüntüsü yazılı izni olmadan eklenmez. |
 
 ## Tutor sözleşmesine uyum (`docs/contracts/tutor.md`)
 
