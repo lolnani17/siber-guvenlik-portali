@@ -429,3 +429,92 @@ def test_messages_are_ordered_by_turn_and_paginate_without_gaps(tutor_scenario):
     assert first_page["next_before_id"] == first_page["items"][0]["id"]
     assert [(m["turn_index"], m["role"]) for m in second_page["items"]] == expected[:2]
     assert second_page["next_before_id"] is None
+
+
+def test_provider_receives_history_oldest_first_with_questions_before_answers(tutor_scenario):
+    class Recording:
+        def __init__(self):
+            self.histories = []
+        async def generate(self, request):
+            self.histories.append([(m.role, m.content) for m in request.history])
+            return TutorGenerationResult(answer=f"Cevap {len(self.histories)}", source_found=False)
+
+    provider = Recording()
+    with tutor_scenario.as_user(provider=provider) as client:
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        url = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        for n in (1, 2, 3):
+            client.post(url, json={"client_request_id": str(uuid4()), "mode": "answer_question",
+                                   "content": f"Soru {n}"})
+
+    assert provider.histories[0] == []
+    assert provider.histories[2] == [
+        ("user", "Soru 1"), ("assistant", "Cevap 1"), ("user", "Soru 2"), ("assistant", "Cevap 2"),
+    ]
+
+
+def test_retryable_failure_stops_being_retryable_when_retries_run_out(tutor_scenario):
+    from app.tutor_api.ports import TutorProviderUnavailable
+
+    class AlwaysUnavailable:
+        def __init__(self):
+            self.calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            raise TutorProviderUnavailable
+
+    provider = AlwaysUnavailable()
+    body = {"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Retry"}
+    with tutor_scenario.as_user(provider=provider) as client:
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        url = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        statuses = [client.post(url, json=body).status_code for _ in range(4)]
+        assistant = next(m for m in client.get(url).json()["items"] if m["role"] == "assistant")
+
+    # First attempt + 2 retries reach the provider; the 4th send replays the final failure.
+    assert provider.calls == 3
+    assert statuses[:3] == [503, 503, 503]
+    assert assistant["status"] == "failed" and assistant["retryable"] is False
+
+
+def test_quota_uses_the_database_clock(tutor_scenario, monkeypatch):
+    # created_at comes from the database; if the app's clock runs ahead of it (Docker VM
+    # drift, another host) the per-minute window must still count the earlier message.
+    from datetime import datetime as real_datetime, timedelta
+
+    from app.tutor_api import service as tutor_service
+
+    class AppClockAhead(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.now(tz) + timedelta(minutes=2)
+
+    monkeypatch.setattr(tutor_service, "datetime", AppClockAhead)
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        app.dependency_overrides[get_settings] = lambda: Settings(
+            tutor_provider_mode="unconfigured", app_env="test", tutor_rate_per_minute=1,
+            tutor_rate_per_day=1000)
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        path = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        first = client.post(path, json={"client_request_id": str(uuid4()),
+                                         "mode": "answer_question", "content": "Bir"})
+        second = client.post(path, json={"client_request_id": str(uuid4()),
+                                          "mode": "answer_question", "content": "İki"})
+    assert first.status_code == 201
+    assert second.status_code == 429
+    assert 1 <= int(second.headers["Retry-After"]) <= 60
+
+
+
+def test_new_conversations_per_day_are_capped(tutor_scenario):
+    with tutor_scenario.as_user() as client:
+        app.dependency_overrides[get_settings] = lambda: Settings(
+            tutor_provider_mode="unconfigured", app_env="test", tutor_conversations_per_day=2)
+        body = {"course_id": str(tutor_scenario.course_id)}
+        statuses = [client.post("/api/v1/tutor/conversations", json=body) for _ in range(3)]
+    assert [r.status_code for r in statuses] == [201, 201, 429]
+    assert int(statuses[2].headers["Retry-After"]) > 3600  # the window is a day
+    assert statuses[2].json()["code"] == "tutor_rate_limited"
