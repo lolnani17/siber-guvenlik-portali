@@ -1,12 +1,12 @@
 # Siber Güvenlik Öğrenme Portalı — Ortak Handoff
 
-> **Durum tarihi:** 4 Kasım 2026  
+> **Durum tarihi:** 6 Kasım 2026
 > **Repo:** `lolnanil7/siber-guvenlik-portali`  
 > **Ana dal:** `main`  
-> **Son doğrulanan birleşim:** PR #5 — `feature/ai-tutor-backend`, merge commit `9120e3c`  
+> **Son doğrulanan birleşim:** PR #22 — güncel Tutor API sözleşmesi, merge commit `343def3`
 > **Belgenin amacı:** Developer A (RAG/AI), B (backend/entegrasyon) ve C (frontend) ile bunların Codex oturumları arasında güncel durum ve arayüz sözleşmelerini ortaklaştırmak.
 
-**ÖNEMLİ:** Bu belge 4 Kasım 2026'ya kadar paylaşılan geliştirici raporları ve GitHub ekran görüntülerinden derlenmiştir. **Kod ve `docs/contracts/tutor.md` gerçek teknik doğruluk kaynağıdır.** Yeni bir işe başlamadan önce `main`'i çekin ve mevcut kodu kontrol edin. Codex oturumlarının birbirleriyle kendiliğinden iletişim kurduğu varsayılmamalıdır; iletişim GitHub PR'leri, yorumları, bu belge ve ekip görüşmeleri üzerinden yürür.
+**ÖNEMLİ:** Bu belge 6 Kasım 2026'ya kadar doğrulanmış Git geçmişi ve geliştirici devir kayıtlarından derlenmiştir. **Kod ve `docs/contracts/tutor.md` gerçek teknik doğruluk kaynağıdır.** Yeni bir işe başlamadan önce `main`'i çekin ve mevcut kodu kontrol edin. Codex oturumlarının birbirleriyle kendiliğinden iletişim kurduğu varsayılmamalıdır; iletişim GitHub PR'leri, yorumları, bu belge ve ekip görüşmeleri üzerinden yürür.
 
 ## 1. Ürün hedefi ve öncelik
 
@@ -73,7 +73,7 @@ Keycloak (OIDC) → kimlik, roller ve erişim token'ları
 | **B — Backend** | `backend/app/auth/`, `users/`, `courses/`, `tutor_api/`, migration, API router, config, güvenlik, DB | A'nın RAG üretim koduna veya C'nin sayfalarına habersiz girme; ortak sözleşmeyi değiştirirken önceden haber ver |
 | **C — Frontend** | Next.js/TypeScript, Keycloak PKCE akışı, ders/sohbet ekranları, UI mock'ları | Backend'e yalnızca HTTP API üzerinden eriş; DB'ye veya A'nın Python koduna doğrudan bağlanma |
 
-**Sık çakışan dosyalar:** `backend/app/api/router.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/pyproject.toml`, `.env.example`, `README.md`, `docs/contracts/tutor.md`, migration dizini. Bu dosyaları değiştirmeden önce PR/ekip üzerinden koordine edin. `handoff.md` dosyasını herkes aynı anda düzenlemesin.
+**Sık çakışan dosyalar:** `backend/app/api/router.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/pyproject.toml`, `.env.example`, `README.md`, `docs/contracts/tutor.md`, migration dizini. Bu dosyaları değiştirmeden önce PR/ekip üzerinden koordine edin. `handover.md` dosyasını herkes aynı anda düzenlemesin.
 
 ## 5. Mevcut HTTP API (kesin payload ve yanıt için koda/sözleşmeye bakın)
 
@@ -288,7 +288,7 @@ Her tamamlanan işin sonunda bu bölümü güncelleyin veya PR yorumuna aynı fo
 - RAG PR #9 kaynak branch'i `origin/feature/rag-foundation`, HEAD `b91a00c`. İçerdiği temel değişiklikler `60fa7b5` (LLM gateway, PDF ingest, hybrid retrieval/citations), `7fa0423` (model/fallback/streaming) ve `80441a1` (TutorProvider adapter/migration adı) ile merge/style commit'leridir. Branch'in eski merge tabanı `fc6cbcf`; `b91a00c` güncel main'in atası değildir.
 - RAG hardening PR #13 kaynak branch'i `origin/fix/rag-hardening`, HEAD `e2a4f78`; PR #9'un `b91a00c` içeriğini taşır ve üstüne `2fa6efe`, `938ef82`, `5043d21`, `af106f2`, `e2a4f78` commit'lerini ekler. `938ef82` eski concurrency testi düzeltmesi güncel main'deki PR #11 `c6b313a` ile örtüşür. Bu branch'ler main'e merge edilmiş sayılmaz ve bütün branch olarak birleştirilmemelidir.
 - Yerel `integration/rag-tutor` worktree'si `origin/main` tabanlı yerel taslaktır. İnceleme anında yaklaşık 30 amaçlı path değişikliği vardı; değişiklikler yalnız bu makinedeki worktree'dedir, GitHub'da değildir ve Developer A'nın checkout'unda görünmez. Taslakta provider, içerik/ingest, migration `0005`, config, docs ve testler bulunur. Bağımlılık kurulumu `litellm` wheel indirmesinde takıldığı için bu taslakta pytest ve migration testleri çalıştırılmadı; tam test başarısı iddia edilmemelidir. Bu devir kapsamında bu worktree'ye dokunulmamıştır. A, taslağı doğrudan kullanamaz; remote PR #9/#13 ve sözleşme kaynaklarıyla güncel main üzerinde kendi temiz PR'sini hazırlar.
-- Frontend PR #15 kökü `origin/feature/web-tutor`, HEAD `387df8a`; daha eski Keycloak/RAG geçmişini içerir. `origin/feature/frontend-ui`, HEAD `2eaa070`, bu branch'in üstüne UI commit'i ekler. Her iki branch de mevcut main üzerine yığılmış değildir; içlerindeki eski backend, Keycloak ve RAG commit'lerini main'e topluca taşımayın. GitHub CLI olmadığından PR'lerin açık/kapalı/review durumu burada doğrulanmamıştır; remote branch'lerin varlığı tek başına PR durumu kanıtı değildir.
+- PR #10 Web Tutor/frontend kaynak branch ancestry'si eski `origin/feature/web-tutor` (HEAD `387df8a`) ve bunun üstüne UI commit'i ekleyen `origin/feature/frontend-ui` (HEAD `2eaa070`) ile ilişkilidir. İki branch de eski Keycloak/RAG geçmişini içerir ve mevcut main üzerine yığılmış değildir; içlerindeki eski backend, Keycloak ve RAG commit'lerini main'e topluca taşımayın. PR #15 frontend PR'si değildir; eski Tutor API sözleşme değişikliklerini içeriyordu. Bu dokümantasyon çalışması güncel sözleşme olan PR #22 ile main'e alınmıştır (`343def3`). GitHub CLI olmadığından PR'lerin açık/kapalı/review durumu burada doğrulanmamıştır; remote branch'lerin varlığı tek başına PR durumu kanıtı değildir.
 - PR #13'teki eski Tutor API dosyaları güncel PR #11/#21 davranışlarını geriletebilir. Özellikle quota ayarları/DB zamanı, history sıra ve sayfalaması, provider beklerken DB transaction/connection ömrü, retry sınırı/idempotency ve güncel Tutor testleri korunmalıdır. RAG'i yalnız mevcut `TutorProvider` portuna bağlayın; HTTP router, auth, enrollment/ownership ve kota mantığını yeniden getirmeyin.
 
 #### Developer A — AI/RAG sorumluluğu
