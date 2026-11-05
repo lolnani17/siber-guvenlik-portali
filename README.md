@@ -19,7 +19,8 @@ docker compose --env-file .env -f infra/docker-compose.yml ps
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".\backend[dev]"
+python -m pip install --require-hashes -r .\backend\requirements.lock
+python -m pip install --no-deps -e ".\backend"
 Set-Location backend
 alembic upgrade head
 uvicorn app.main:app --reload
@@ -127,3 +128,12 @@ python -m pytest
 Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker compose --env-file .env -f infra/docker-compose.yml down` kullanın. PostgreSQL volume'unu silmeyin.
 
 `.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
+
+## Bağımlılıkları güncellemek
+
+`backend/requirements.lock` her paketin tam sürümünü ve hash'ini sabitler; kurulum `--require-hashes` ile yapılır, böylece her makinede aynı ve doğrulanmış paketler kurulur. `pyproject.toml` değişince kilidi yeniden üretin ve ikisini aynı PR'da gönderin:
+
+```sh
+cd backend
+uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
+```
