@@ -352,3 +352,27 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Bilinen risk/hata: Kayıt ekleme yalnız portal UUID'siyle (öğrenci arama ucu yok). Kalan soru hakkı ucu olmadığı için Tutor'da varsayılan sınırlar (dakikada 10, günde 200) metin olarak yazıyor; backend ayarı değişirse metin uymaz. Ders/kayıt hataları `code` taşımadığı için mesajlar HTTP durumundan seçiliyor.
 - Sıradaki kişinin tam görevi: B: PR incelemesi; ders/enrollment hatalarına da Tutor'daki gibi `code` eklemek isteyip istemediğine karar. A: RAG sağlayıcısı gelince ortak demo smoke'u (gerçek cevap + citation kartları). C: demo ekranları PR'ı ve ortak smoke.
 - İhtiyaç duyulan onay veya dosya: PR review (B); demo ekranlarının ilk demoya girip girmeyeceği için ekip kararı.
+
+#### Action Required (Developer C'den): Developer A / Developer B
+Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 merge edilene kadar yalnız `origin/feature/frontend` dalındaki `handover.md`'de bulunur; okumak için `git fetch origin && git show origin/feature/frontend:handover.md`. Kendi sahipliğin dışındaki dosyaları değiştirme; sözleşme veya migration değişikliği gerekiyorsa önce A-B-C onayı al (§9.3).
+
+**Frontend'in dayandığı sözleşme (değiştirmeden önce C'ye haber verin):**
+- Kod: `frontend/lib/api.ts` (HTTP istemcisi, hata kodu → Türkçe mesaj), `frontend/lib/tutor.ts` (Tutor istemcisi, polling, sayfalama, retry kuralı), `frontend/components/tutor-chat.tsx` (cevap ve kaynak gösterimi), `frontend/lib/courses.ts` (ders/kayıt).
+- Tutor hata gövdesinde `code` alanı okunur (`docs/contracts/tutor.md` §5). Yeni bir Tutor hata kodu eklenirse `frontend/lib/api.ts` içindeki `MESSAGES` tablosuna da girmelidir; C'ye bildirin.
+- Cevaptaki `[n]` işareti `citations[n-1]`'e bağlanır; kaynak etiketi `title`, `section`, `page`'den kurulur. `source_found=false` iken frontend sağlayıcının `content` metnini olduğu gibi gösterir ve kaynak listesi göstermez. `is_mock=true` cevaplarda görünür etiket vardır.
+
+**Developer A (Selim) — yapılacaklar:**
+1. RAG sağlayıcısını `origin/main` tabanlı yeni, yalnız RAG içeren bir branch'te kur (§"Developer A — AI/RAG sorumluluğu"). #9 (`feature/rag-foundation`) ve #13 (`fix/rag-hardening`) yalnız kaynak materyaldir; bütün olarak merge etme.
+2. Citation çıktısı frontend'in gösterebileceği biçimde olmalı: `document_id` ve `chunk_id` gerçek UUID; `title` 1–300 karakter ve öğrencinin tanıyacağı belge adı (dosya yolu değil); `section` ve `page` biliniyorsa doldurulmalı; cevap metnindeki `[1]`, `[2]` numaraları `citations` sırasıyla birebir eşleşmeli; `[n]` en fazla iki basamaklı olmalı.
+3. Kaynak bulunamazsa `source_found=false`, `citations=()` ve öğrenciye yönelik açıklayıcı bir `answer` döndür; frontend bu metni değiştirmeden gösterir. Sabit bir metin beklenmiyor.
+4. PR #10 (`feature/web-tutor -> feature/rag-foundation`): frontend'i PR #26 (`feature/frontend -> main`) yeniden kurdu; içindeki `frontend/` kodu #26'ya taşındı. #26 merge edilince #10'u kapat. `scripts/demo.sh`, `docs/demo.md`, `backend/scripts/seed_demo_course.py` gibi frontend dışı parçalar gerekiyorsa RAG PR'ında ya da ayrı bir PR'da `main` üzerine yeniden öner.
+5. PR #16 (`feature/voice-twin`) ve PR #18 (`feature/answer-feedback`) eski stacked branch'lere dayanıyor ve `frontend/app`, `frontend/lib` altındaki eski yapıyı değiştiriyor; #26'dan sonra bu frontend değişiklikleri doğrudan uygulanamaz. Bunlarda `frontend/` dosyalarını değiştirme. Backend kısımlarını RAG merge edildikten sonra `main` üzerinde ayrı PR'lar olarak aç; UI tarafını C, #26'nın yapısına ekleyecek.
+   - #18 yeni migration ve HTTP sözleşmesi ekliyor: önce `docs/contracts/tutor.md` değişikliğini A-B-C onayına sun; migration numarası `main`'deki zincire (ve RAG'in `0005`'ine) göre belirlenmeli.
+   - #16 ses/avatar: handover'a göre "Öncelik 2"; gerçek hoca sesi/görüntüsü yazılı izin olmadan kullanılamaz, AI etiketi zorunlu.
+6. RAG PR'ı hazır olunca ortak demo smoke: öğrenci girişi → kayıtlı ders → Tutor sorusu → gerçek cevap + o derse ait gerçek citation. C bunu tarayıcıda doğrular.
+
+**Developer B (Atahan) — yapılacaklar:**
+1. PR #26'yı incele (frontend-only; `main` ile senkron, CI yeşil). PR #27 demo ekranları için ekip kararı ver: ilk demoya girecek mi, yoksa kapatılsın mı.
+2. Karar ver ve C'ye bildir: ders/enrollment hatalarına (`backend/app/courses/router.py`) Tutor'daki gibi problem+json `code` eklenecek mi? Şu an yalnız `{"detail": ...}` dönüyor; frontend mesajı HTTP durumundan seçiyor (`frontend/lib/courses.ts` → `enrollErrorText`, `createCourseErrorText`). Eklenirse kod adlarını C'ye ilet.
+3. Frontend'de karşılığı bekleyen backend uçları (öncelik sırasıyla, her biri ayrı PR ve sözleşme onayı ile): öğrenci arama (kayıt için; yalnız id + display_name, öğretmen/admin, sayfalı), KVKK/araştırma rızası (`/me` alanı + kaydetme ucu), kalan Tutor kotası, cevap geri bildirimi (A'nın #18'i ile koordine), citation `excerpt` (A ile). İlk RAG demosu için hiçbiri blocker değil.
+4. A'nın RAG PR'ı ile #16/#18 yeniden kurulurken HTTP sözleşmesi ve migration zincirinin korunmasını gözet.
