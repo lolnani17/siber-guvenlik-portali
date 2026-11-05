@@ -13,7 +13,7 @@ from app.tutor_api.events import get_tutor_event_sink
 from app.tutor_api.ports import TutorProvider, TutorProviderUnavailable
 from app.tutor_api.schemas import (
     ConversationCreate, ConversationList, ConversationMessages, ConversationRead,
-    MessageCreate, MessagePendingResponse, MessageRead, MessageSendResponse,
+    MessageCreate, MessagePendingResponse, MessageRead, MessageSendResponse, ProblemDetails,
 )
 from app.users.service import get_or_create_user
 
@@ -50,6 +50,25 @@ def _not_found(exc: Exception) -> None:
 
 def _message(row) -> MessageRead:
     return MessageRead.model_validate(row)
+
+
+def _problem_response(description: str, *, retry_after: str | None = None) -> dict:
+    response = {
+        "description": description,
+        "content": {
+            "application/problem+json": {
+                "schema": ProblemDetails.model_json_schema(),
+            }
+        },
+    }
+    if retry_after is not None:
+        response["headers"] = {
+            "Retry-After": {
+                "description": retry_after,
+                "schema": {"type": "integer", "minimum": 1},
+            }
+        }
+    return response
 
 
 @router.post("/conversations", response_model=ConversationRead, status_code=201)
@@ -114,8 +133,45 @@ async def get_messages(conversation_id: UUID, limit: int = Query(50, ge=1, le=10
                                 limit=limit, next_before_id=cursor)
 
 
-@router.post("/conversations/{conversation_id}/messages",
-             response_model=MessageSendResponse | MessagePendingResponse)
+@router.post(
+    "/conversations/{conversation_id}/messages",
+    response_model=MessageSendResponse | MessagePendingResponse,
+    responses={
+        200: {
+            "model": MessageSendResponse,
+            "description": "A previously completed or terminal result was replayed.",
+        },
+        201: {
+            "model": MessageSendResponse,
+            "description": "The provider result was persisted, including a successful retry.",
+        },
+        202: {
+            "model": MessagePendingResponse,
+            "description": "An identical request is still pending; poll the returned URL.",
+            "headers": {
+                "Retry-After": {
+                    "description": "Seconds to wait before polling the pending request.",
+                    "schema": {"type": "integer", "minimum": 1},
+                }
+            },
+        },
+        401: _problem_response("Missing or invalid access token."),
+        403: _problem_response("The caller lacks the student role."),
+        404: _problem_response("Conversation is missing or inaccessible."),
+        409: _problem_response("The request ID was reused with different content."),
+        422: _problem_response("The request does not match the Tutor API contract."),
+        429: _problem_response(
+            "The caller's Tutor quota was exceeded.",
+            retry_after="Seconds until the caller may retry.",
+        ),
+        502: _problem_response("The provider returned an invalid result."),
+        503: _problem_response(
+            "The provider is unavailable or rate limited. Retry-After is present for upstream rate limits.",
+            retry_after="Seconds until an upstream rate-limited request may be retried.",
+        ),
+        504: _problem_response("The provider timed out; the request is not automatically redispatched."),
+    },
+)
 async def send_message(conversation_id: UUID, payload: MessageCreate, response: Response,
     identity: CurrentUser = Depends(current_user), session: AsyncSession = Depends(get_db_session),
     provider: TutorProvider = Depends(get_tutor_provider), settings: Settings = Depends(get_settings)):
