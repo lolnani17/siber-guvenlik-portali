@@ -477,3 +477,32 @@ def test_retryable_failure_stops_being_retryable_when_retries_run_out(tutor_scen
     assert provider.calls == 3
     assert statuses[:3] == [503, 503, 503]
     assert assistant["status"] == "failed" and assistant["retryable"] is False
+
+
+def test_quota_uses_the_database_clock(tutor_scenario, monkeypatch):
+    # created_at comes from the database; if the app's clock runs ahead of it (Docker VM
+    # drift, another host) the per-minute window must still count the earlier message.
+    from datetime import datetime as real_datetime, timedelta
+
+    from app.tutor_api import service as tutor_service
+
+    class AppClockAhead(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.now(tz) + timedelta(minutes=2)
+
+    monkeypatch.setattr(tutor_service, "datetime", AppClockAhead)
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        app.dependency_overrides[get_settings] = lambda: Settings(
+            tutor_provider_mode="unconfigured", app_env="test", tutor_rate_per_minute=1,
+            tutor_rate_per_day=1000)
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        path = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        first = client.post(path, json={"client_request_id": str(uuid4()),
+                                         "mode": "answer_question", "content": "Bir"})
+        second = client.post(path, json={"client_request_id": str(uuid4()),
+                                          "mode": "answer_question", "content": "İki"})
+    assert first.status_code == 201
+    assert second.status_code == 429
+    assert 1 <= int(second.headers["Retry-After"]) <= 60

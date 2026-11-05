@@ -132,7 +132,10 @@ async def _check_quota(session: AsyncSession, *, user_id: UUID, per_minute: int,
     # Transaction-scoped lock serializes quota checks and inserts per user.
     await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                           {"key": str(user_id)})
-    now = datetime.now(UTC)
+    # created_at is set by the database, so the window must use the database clock too;
+    # comparing it with the app's clock lets drift (e.g. a Docker VM after sleep) open or
+    # close the window by the size of the skew.
+    now = (await session.execute(select(func.now()))).scalar_one()
     counts = (await session.execute(
         select(
             func.count().filter(TutorMessage.created_at >= now - timedelta(minutes=1)).label("minute"),
