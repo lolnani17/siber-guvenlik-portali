@@ -69,8 +69,24 @@ async def _assert_course_access(session: AsyncSession, course_id: UUID, user_id:
     return course
 
 
-async def create_conversation(session: AsyncSession, *, user_id: UUID, course_id: UUID, title: str | None):
+async def create_conversation(session: AsyncSession, *, user_id: UUID, course_id: UUID,
+                              title: str | None, per_day: int = 50):
     await _assert_course_access(session, course_id, user_id)
+    # Same per-user advisory lock as the message quota: concurrent creates cannot both pass.
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                          {"key": str(user_id)})
+    created_today = (await session.execute(select(func.count()).where(
+        TutorConversation.user_id == user_id,
+        TutorConversation.created_at >= func.now() - timedelta(days=1),
+    ))).scalar_one()
+    if created_today >= per_day:
+        oldest = (await session.execute(select(func.min(TutorConversation.created_at)).where(
+            TutorConversation.user_id == user_id,
+            TutorConversation.created_at >= func.now() - timedelta(days=1),
+        ))).scalar_one()
+        now = (await session.execute(select(func.now()))).scalar_one()
+        await session.rollback()
+        raise TutorRateLimit(max(1, int((oldest + timedelta(days=1) - now).total_seconds())))
     conversation = TutorConversation(user_id=user_id, course_id=course_id, title=title)
     session.add(conversation)
     await session.commit()
@@ -132,7 +148,10 @@ async def _check_quota(session: AsyncSession, *, user_id: UUID, per_minute: int,
     # Transaction-scoped lock serializes quota checks and inserts per user.
     await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                           {"key": str(user_id)})
-    now = datetime.now(UTC)
+    # created_at is set by the database, so the window must use the database clock too;
+    # comparing it with the app's clock lets drift (e.g. a Docker VM after sleep) open or
+    # close the window by the size of the skew.
+    now = (await session.execute(select(func.now()))).scalar_one()
     counts = (await session.execute(
         select(
             func.count().filter(TutorMessage.created_at >= now - timedelta(minutes=1)).label("minute"),
@@ -154,7 +173,7 @@ async def send_message(
     session: AsyncSession, *, user_id: UUID, conversation_id: UUID, payload: MessageCreate,
     provider: TutorProvider, max_content_chars: int, history_limit: int, rate_per_minute: int,
     rate_per_day: int, timeout_seconds: float, pending_lease_seconds: int,
-    max_context_chars: int,
+    max_context_chars: int, max_retries: int = 2,
 ):
     """Return (user row, assistant row, replayed, pending)."""
     if len(payload.content) > max_content_chars:
@@ -185,7 +204,7 @@ async def send_message(
             assistant.retryable = False
             await session.commit()
             return existing, assistant, True, False
-        if assistant.status == "failed" and assistant.retryable and assistant.attempt_count < 2:
+        if assistant.status == "failed" and assistant.retryable and assistant.attempt_count < max_retries:
             assistant.status, assistant.error_code, assistant.retryable = "pending", None, False
             assistant.attempt_count += 1
             assistant.generation_expires_at = datetime.now(UTC) + timedelta(seconds=pending_lease_seconds)
@@ -231,16 +250,21 @@ async def send_message(
         await session.refresh(user_message)
         await session.refresh(assistant)
 
+    # `prior` is newest-first (turn desc, assistant before user). Fill the budget from the
+    # newest turn backwards, stop at the first message that does not fit so the window stays
+    # contiguous, then reverse once: the provider gets oldest -> newest, user before assistant.
     bounded_history: list[ContextMessage] = []
     remaining_chars = max(0, max_context_chars - len(payload.content))
-    for message in reversed(prior):
+    for message in prior:
         content = message.content or ""
-        if len(content) <= remaining_chars:
-            bounded_history.append(ContextMessage(role=message.role, content=content))
-            remaining_chars -= len(content)
-        if remaining_chars == 0:
+        if len(content) > remaining_chars:
             break
+        bounded_history.append(ContextMessage(role=message.role, content=content))
+        remaining_chars -= len(content)
     bounded_history.reverse()
+    # A window cut inside a turn would start with an answer whose question is missing.
+    while bounded_history and bounded_history[0].role != "user":
+        bounded_history.pop(0)
 
     request = TutorGenerationRequest(
         conversation_id=conversation.id, client_request_id=payload.client_request_id,
@@ -250,6 +274,9 @@ async def send_message(
         history=tuple(bounded_history),
         context_budget_chars=max_context_chars,
     )
+    # End the read transaction so no pooled connection is held while the provider runs
+    # (up to the provider timeout); the result is written in a new transaction below.
+    await session.commit()
     started = time.monotonic()
     try:
         async with asyncio.timeout(timeout_seconds):
@@ -269,11 +296,11 @@ async def send_message(
         assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_timeout", False
         raise TutorTimeout from exc
     except TutorProviderRateLimited as exc:
-        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_rate_limited", True
+        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_rate_limited", assistant.attempt_count < max_retries
         await session.commit()
         raise TutorUpstreamRateLimit(exc.retry_after) from exc
     except TutorProviderUnavailable as exc:
-        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_unavailable", True
+        assistant.status, assistant.error_code, assistant.retryable = "failed", "provider_unavailable", assistant.attempt_count < max_retries
         await session.commit()
         raise TutorUnavailable from exc
     except TutorProviderError as exc:

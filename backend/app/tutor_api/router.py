@@ -55,14 +55,19 @@ def _message(row) -> MessageRead:
 @router.post("/conversations", response_model=ConversationRead, status_code=201)
 async def create_conversation(payload: ConversationCreate,
     identity: CurrentUser = Depends(current_user),
-    session: AsyncSession = Depends(get_db_session)) -> ConversationRead:
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings)) -> ConversationRead:
     _student(identity)
     user_id = await _user_id(session, identity)
     try:
         row = await service.create_conversation(session, user_id=user_id,
-                                                course_id=payload.course_id, title=payload.title)
+                                                course_id=payload.course_id, title=payload.title,
+                                                per_day=settings.tutor_conversations_per_day)
     except service.TutorNotFound as exc:
         _not_found(exc)
+    except service.TutorRateLimit as exc:
+        raise HTTPException(status_code=429, detail="Too many new conversations today.",
+                            headers={"Retry-After": str(exc.retry_after)}) from exc
     return ConversationRead.model_validate(row)
 
 
@@ -122,7 +127,8 @@ async def send_message(conversation_id: UUID, payload: MessageCreate, response: 
             history_limit=settings.tutor_history_messages, rate_per_minute=settings.tutor_rate_per_minute,
             rate_per_day=settings.tutor_rate_per_day, timeout_seconds=settings.tutor_provider_timeout_seconds,
             pending_lease_seconds=settings.tutor_pending_lease_seconds,
-            max_context_chars=settings.tutor_max_context_chars)
+            max_context_chars=settings.tutor_max_context_chars,
+            max_retries=settings.tutor_max_retries)
     except service.TutorNotFound as exc:
         _not_found(exc)
     except ValueError as exc:
