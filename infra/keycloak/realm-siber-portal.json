@@ -2,6 +2,11 @@
   "realm": "siber-portal",
   "enabled": true,
   "displayName": "Siber Güvenlik Öğrenme Portalı",
+  "bruteForceProtected": true,
+  "failureFactor": 10,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "permanentLockout": false,
   "roles": {
     "realm": [
       { "name": "student", "description": "Öğrenci" },
@@ -36,7 +41,7 @@
           "config": {
             "included.client.audience": "portal-api",
             "id.token.claim": "false",
-            "access.token": "true"
+            "access.token.claim": "true"
           }
         }
       ]
