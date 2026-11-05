@@ -34,6 +34,8 @@ export type TutorMessage = {
   is_mock?: boolean;
   error_code?: string | null;
   retryable?: boolean;
+  /** The student's rating: 1 helpful, -1 not helpful, null not rated. */
+  feedback?: -1 | 1 | null;
   created_at: string;
 };
 
@@ -172,4 +174,12 @@ export async function sendMessage(
     wait = 2;
   }
   throw new ApiError(504, "tutor_provider_timeout");
+}
+
+/** Rate one of the student's own answers; null takes the rating back. */
+export function rateAnswer(token: string, messageId: string, rating: -1 | 1 | null) {
+  return request<TutorMessage>(token, `/tutor/messages/${messageId}/feedback`, {
+    method: "PUT",
+    body: JSON.stringify({ rating }),
+  });
 }

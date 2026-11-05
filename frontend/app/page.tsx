@@ -15,6 +15,7 @@ import {
   enrolledCourses,
   errorText,
   messages as listMessages,
+  rateAnswer,
   sendMessage,
   type SourceReference,
   type TutorMessage,
@@ -72,10 +73,12 @@ function AssistantMessage({
   message,
   onRetry,
   listen,
+  onRate,
 }: {
   message: ChatItem;
   onRetry?: () => void;
   listen?: React.ReactNode;
+  onRate?: (rating: -1 | 1 | null) => void;
 }) {
   const sources = message.citations ?? [];
   if (message.status === "pending") {
@@ -139,6 +142,27 @@ function AssistantMessage({
         kaynağından kontrol et.
       </p>
       {listen}
+      {onRate && (
+        <div className="mt-2 flex items-center gap-1 text-xs text-muted">
+          <span className="mr-1">Bu cevap işine yaradı mı?</span>
+          {([1, -1] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={message.feedback === value}
+              aria-label={value === 1 ? "Faydalı" : "Faydalı değil"}
+              onClick={() => onRate(message.feedback === value ? null : value)}
+              className={`rounded-full border px-2 py-0.5 ${
+                message.feedback === value
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-border hover:border-accent"
+              }`}
+            >
+              {value === 1 ? "👍" : "👎"}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -495,6 +519,22 @@ export default function Home() {
                     message={m}
                     onRetry={
                       m.retry && !busy ? () => deliver(m.id, m.retry!) : undefined
+                    }
+                    onRate={
+                      // Only answers that exist on the server (loaded, or delivered in this tab).
+                      m.status === "completed" &&
+                      !!m.content &&
+                      (!!m.serverId || !m.id.startsWith("pending-"))
+                        ? (rating) => {
+                            const id = m.serverId ?? m.id;
+                            const before = m.feedback ?? null;
+                            patch(m.id, { feedback: rating });
+                            rateAnswer(token(), id, rating).catch(() => {
+                              patch(m.id, { feedback: before });
+                              setBanner("Geri bildirim kaydedilemedi. Biraz sonra tekrar dene.");
+                            });
+                          }
+                        : undefined
                     }
                     listen={
                       voice?.speech_output && m.status === "completed" && m.content ? (
