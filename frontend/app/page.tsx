@@ -27,10 +27,14 @@ export default function Landing() {
             Siber Güvenlik Öğrenme Portalı
           </h1>
           <p className="mt-6 max-w-[520px] text-lg leading-relaxed text-[#c9ced6]">
-            Ders notlarına dayanan yapay zeka asistanı: soru sor, konu anlattır, alıştırma yap. Her
-            cevap hangi kaynağın hangi sayfasından geldiğini gösterir.
+            Ders notlarına dayanan yapay zeka asistanı: soru sor, konu anlattır, alıştırma yap.
+            Cevaplar dayandığı ders kaynağını ve sayfasını gösterir.
           </p>
           <figure className="mt-12 max-w-[560px] rounded-xl bg-[#1f2636] p-6">
+            <figcaption className="mb-4 inline-flex items-center gap-2 rounded-md border border-[#3a4357] px-2.5 py-1 text-xs font-semibold text-[#c9ced6]">
+              <Icon name="info" size={14} />
+              Örnek görünüm: gerçek bir AI cevabı ya da kaynak değil
+            </figcaption>
             <p className="text-sm font-semibold text-[#b8bfcc]">Parametreli sorgu neden güvenli?</p>
             <p className="mt-2 font-serif text-lg leading-relaxed">
               Sorgunun kalıbı ve kullanıcının girdiği değer veritabanına ayrı gönderilir; değer hiçbir

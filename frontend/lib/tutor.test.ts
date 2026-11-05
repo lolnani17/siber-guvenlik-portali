@@ -7,6 +7,7 @@ import {
   linkCitations,
   messages,
   prependOlder,
+  sendMessage,
   sortMessages,
   sourceLabel,
   type TutorMessage,
@@ -64,6 +65,8 @@ describe("canReuseRequestId", () => {
   it.each([
     [new ApiError(0, "network_error"), true],
     [new ApiError(503, "tutor_provider_unavailable"), true],
+    [new ApiError(429, "tutor_rate_limited"), true],
+    [new ApiError(0, "pending_timeout"), true],
     [new ApiError(504, "tutor_provider_timeout"), false],
     [new ApiError(502, "tutor_provider_error"), false],
     [new ApiError(409, "idempotency_key_reused"), false],
@@ -130,5 +133,51 @@ describe("prependOlder", () => {
     const merged = prependOlder(older, current);
     // Assert
     expect(merged).toEqual([{ id: "1", v: "old" }, { id: "2", v: "live" }, { id: "3", v: "live" }]);
+  });
+});
+
+describe("sendMessage", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers });
+  const page = (assistant: TutorMessage) => json(200, { items: [message(1, "user"), assistant], next_before_id: null });
+
+  it("polls the history after a 202 and returns the finished turn, failed or not", async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const failed = { ...message(1, "assistant"), status: "failed" as const, retryable: false, error_code: "tutor_provider_timeout" };
+    const fetch = vi
+      .fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(json(202, { assistant_message_id: "1-assistant", status: "pending" }, { "Retry-After": "1" }))
+      .mockResolvedValueOnce(page({ ...message(1, "assistant"), status: "pending" }))
+      .mockResolvedValueOnce(page(failed));
+    vi.stubGlobal("fetch", fetch);
+    // Act
+    const result = sendMessage(() => "t", "c", "r", "answer_question", "Soru");
+    await vi.advanceTimersByTimeAsync(5000);
+    // Assert
+    await expect(result).resolves.toMatchObject({ status: "failed", retryable: false });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up polling with a resendable error instead of a provider timeout", async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(json(202, { assistant_message_id: "1-assistant", status: "pending" }))
+      .mockImplementation(async () => page({ ...message(1, "assistant"), status: "pending" }));
+    vi.stubGlobal("fetch", fetch);
+    // Act
+    const result = sendMessage(() => "t", "c", "r", "answer_question", "Soru").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(200_000);
+    // Assert
+    const error = await result;
+    expect(error).toMatchObject({ status: 0, code: "pending_timeout" });
+    expect(canReuseRequestId(error)).toBe(true);
   });
 });

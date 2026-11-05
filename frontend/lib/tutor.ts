@@ -65,12 +65,13 @@ export function sortMessages(items: TutorMessage[]): TutorMessage[] {
 }
 
 /**
- * Only a lost response (network error) or a retryable 503 may be resent with the same request
- * ID (contract §3). After a 504/502 the server stored a final failure for that ID.
+ * Whether "Tekrar dene" may resend the same request ID (contract §3): a lost response or an
+ * unfinished poll (status 0), a 429 (rejected before anything was stored) or a 503. After a
+ * 502/504/409 the turn is terminal, so no retry is offered.
  */
 export function canReuseRequestId(error: unknown): boolean {
   const status = error instanceof ApiError ? error.status : 0;
-  return status === 0 || status === 503;
+  return status === 0 || status === 429 || status === 503;
 }
 
 /** Groups conversations under "Bugün", "Dün" and "Daha önce" by their last activity. */
@@ -164,5 +165,6 @@ export async function sendMessage(
     if (answer && answer.status !== "pending") return answer;
     wait = 2;
   }
-  throw new ApiError(504, "tutor_provider_timeout");
+  // Not a provider timeout: the turn may still finish, and resending the same ID replays it.
+  throw new ApiError(0, "pending_timeout");
 }

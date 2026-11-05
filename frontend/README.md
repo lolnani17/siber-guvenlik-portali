@@ -38,7 +38,7 @@ Girişten sonra rol yönlendirir: `teacher`/`admin` → `/hoca`, diğerleri → 
 ## Tutor sözleşmesine uyum (`docs/contracts/tutor.md`)
 
 - **Gönderme:** `201` yeni ya da başarılı yeniden deneme, `200` bitmiş isteğin tekrarı (başarısız da olabilir), `202` aynı isteğin hâlâ üretildiği anlamına gelir; `202`'de `Retry-After` kadar beklenip mesaj geçmişi sorgulanır.
-- **Yeniden deneme:** Ağ hatası, `503` ve `retryable: true` olan başarısız cevapta aynı `client_request_id` korunur. `502`, `504`, `409` ve `429` sonrasında yeni ID ile gönderilir (§3).
+- **Yeniden deneme:** "Tekrar dene" yalnız aynı `client_request_id`'nin yeniden gönderilebildiği durumlarda görünür: ağ hatası, polling süresinin dolması, `429` (kota kontrolü satır oluşturmadan önce yapılır), `503` ve `retryable: true` olan başarısız cevap. `retryable: false` terminal başarısızlıklarda (`502`, `504`, `409` dahil) düğme yoktur; öğrenci soruyu yeniden yazarak yeni bir tur başlatır (§3).
 - **Geçmiş:** Mesajlar 50'lik sayfalarla gelir; `next_before_id` varsa "Önceki mesajları göster" ile `before_id` kullanılarak eski sayfa yüklenir. Sıra turn'e göre, aynı turn'de önce öğrenci mesajıdır.
 - **Kaynaklar:** Cevaptaki `[n]`, `citations[n-1]`'i gösterir; kaynak etiketi gerçek `title`, `section`, `page` alanlarından oluşur. `source_found=false` iken sağlayıcının metni olduğu gibi gösterilir ve "eşleşen bölüm bulunamadı" notu eklenir; kaynak uydurulmaz.
 - **Mock:** `is_mock=true` cevaplarda her durumda "Geliştirme yanıtı, gerçek AI değil" etiketi görünür. API hatasında hiçbir ekran örnek veriye düşmez.

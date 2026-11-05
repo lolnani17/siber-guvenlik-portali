@@ -70,6 +70,9 @@ function AssistantMessage({ message, onRetry }: { message: ChatItem; onRetry?: (
         <div>
           <p className="text-[15px] font-medium">{message.localError ?? errorText(message.error_code)}</p>
           <p className="mt-1 text-[13px] text-muted">Sorun sohbet geçmişinde duruyor.</p>
+          {!message.retry && (
+            <p className="mt-1 text-[13px] text-muted">Soruyu yeniden yazarak gönderebilirsin.</p>
+          )}
           {onRetry && (
             <button onClick={onRetry} className={`${textLink} mt-2`}>
               Tekrar dene
@@ -211,18 +214,15 @@ export function TutorChat({
       patch(placeholderId, { status: "pending", localError: undefined, retry });
       try {
         const answer = await sendMessage(token, retry.conversationId, retry.requestId, retry.mode, retry.content);
-        // A failed answer is retried with a new request ID unless the backend marked it retryable.
-        const again =
-          answer.status === "failed"
-            ? { ...retry, requestId: answer.retryable ? retry.requestId : crypto.randomUUID() }
-            : undefined;
+        // Only a failure the backend marked retryable may be resent, with the same request ID.
+        const again = answer.status === "failed" && answer.retryable ? retry : undefined;
         patch(placeholderId, { ...answer, id: placeholderId, retry: again });
       } catch (error) {
         patch(placeholderId, {
           status: "failed",
           localError: fail(error),
           localErrorCode: error instanceof ApiError ? error.code : undefined,
-          retry: canReuseRequestId(error) ? retry : { ...retry, requestId: crypto.randomUUID() },
+          retry: canReuseRequestId(error) ? retry : undefined,
         });
       } finally {
         busyRef.current = false;
