@@ -5,7 +5,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select, text, tuple_
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,17 +105,23 @@ async def get_conversation(session: AsyncSession, *, user_id: UUID, conversation
 
 async def list_messages(session: AsyncSession, *, conversation: TutorConversation,
                         limit: int, before_id: UUID | None):
+    # Display order is (turn_index, user before assistant). A turn's two rows are written in
+    # one transaction and share created_at, so created_at cannot order them. The unique
+    # (conversation_id, turn_index, role) index serves both the order and the cursor;
+    # role DESC puts "user" before "assistant".
     statement = select(TutorMessage).where(TutorMessage.conversation_id == conversation.id)
     if before_id is not None:
-        before = (await session.execute(select(TutorMessage.created_at, TutorMessage.id).where(
+        before = (await session.execute(select(TutorMessage.turn_index, TutorMessage.role).where(
             TutorMessage.id == before_id, TutorMessage.conversation_id == conversation.id
         ))).one_or_none()
         if before is None:
             raise TutorNotFound
-        statement = statement.where(
-            tuple_(TutorMessage.created_at, TutorMessage.id) < tuple_(before.created_at, before.id)
-        )
-    rows = (await session.execute(statement.order_by(TutorMessage.created_at.desc(), TutorMessage.id)
+        statement = statement.where(or_(
+            TutorMessage.turn_index < before.turn_index,
+            and_(TutorMessage.turn_index == before.turn_index, TutorMessage.role > before.role),
+        ))
+    rows = (await session.execute(statement.order_by(TutorMessage.turn_index.desc(),
+                                                     TutorMessage.role.asc())
                                   .limit(limit + 1))).scalars().all()
     has_more = len(rows) > limit
     rows = list(reversed(rows[:limit]))
