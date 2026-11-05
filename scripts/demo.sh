@@ -23,6 +23,11 @@ wait_for() { # url, name, tries
 }
 
 [ -f .env ] || { echo ".env missing: cp .env.example .env and fill it in"; exit 1; }
+[ -x backend/.venv/bin/python ] || {
+  echo "backend/.venv missing: cd backend && python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'"
+  exit 1
+}
+command -v npm >/dev/null || { echo "Node.js (>= 20.9) and npm are required for the web app"; exit 1; }
 
 step "Database and Keycloak"
 COMPOSE="docker compose -f infra/docker-compose.yml --env-file .env"
@@ -51,15 +56,22 @@ step "Migrations, demo users and demo course"
 sh infra/keycloak/seed-demo-users.sh
 # A Keycloak user's id is the token's sub; the portal links profiles and enrollments to it.
 KC="docker exec siber-portal-keycloak /opt/keycloak/bin/kcadm.sh"
-sub_of() { $KC get users -r siber-portal -q exact=true -q username="$1" --fields id --format csv --noquotes; }
+sub_of() {
+  sub=$($KC get users -r siber-portal -q exact=true -q username="$1" --fields id --format csv --noquotes)
+  [ -n "$sub" ] || { echo "Keycloak user $1 not found; did seed-demo-users.sh fail?" >&2; exit 1; }
+  echo "$sub"
+}
+STUDENT_SUB=$(sub_of ogrenci1)
+TEACHER_SUB=$(sub_of hoca)
 (cd backend && .venv/bin/python scripts/seed_demo_course.py \
-  --student-sub "$(sub_of ogrenci1)" --teacher-sub "$(sub_of hoca)")
+  --student-sub "$STUDENT_SUB" --teacher-sub "$TEACHER_SUB")
 
 step "API and web app"
 [ -d frontend/node_modules ] || (cd frontend && npm ci) >"$LOGS/npm.log" 2>&1
 (cd frontend && npm run build) >"$LOGS/web-build.log" 2>&1
-# RAG answers; the timeout leaves room for the local fallback model (30-90 s on 8 GB RAM).
-(cd backend && TUTOR_PROVIDER_MODE=rag TUTOR_PROVIDER_TIMEOUT_SECONDS=150 \
+# RAG answers. The LLM budget (140 s) leaves room for the local fallback model (30-90 s on
+# 8 GB RAM) and stays inside the tutor API's provider timeout (150 s).
+(cd backend && TUTOR_PROVIDER_MODE=rag TUTOR_PROVIDER_TIMEOUT_SECONDS=150 LLM_TOTAL_TIMEOUT_SECONDS=140 \
   exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000) >"$LOGS/api.log" 2>&1 &
 API_PID=$!
 (cd frontend && exec npm run start -- --port 3000) >"$LOGS/web.log" 2>&1 &

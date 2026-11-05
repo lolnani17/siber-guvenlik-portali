@@ -163,7 +163,9 @@ export async function sendMessage(
     wait = error.retryAfter ?? 1;
   }
   // An earlier send with this ID is still generating: poll the history for its result.
-  for (let attempt = 0; attempt < 300; attempt++) {
+  // The server reconciles a stuck generation after its lease (TUTOR_PENDING_LEASE_SECONDS,
+  // 90 s by default); stop polling a little after that instead of spinning for minutes.
+  for (let attempt = 0; attempt < 60; attempt++) {
     await sleep(wait);
     const answer = (await messages(token(), conversationId)).find((m) => m.id === assistantId);
     if (answer && answer.status !== "pending") return answer;

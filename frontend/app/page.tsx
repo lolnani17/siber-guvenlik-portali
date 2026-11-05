@@ -243,8 +243,16 @@ export default function Home() {
             : undefined;
         patch(placeholderId, { ...answer, id: placeholderId, retry: again });
       } catch (error) {
-        // Network errors and timeouts may have reached the server: keep the same request ID.
-        patch(placeholderId, { status: "failed", localError: handleError(error), retry });
+        // Only a lost response (network error) or a retryable 503 may be resent with the same
+        // ID (contract §3). After a 504/502 the server has stored a final failure for that ID,
+        // so resending it would only replay the failure: the next attempt needs a new ID.
+        const status = error instanceof ApiError ? error.status : 0;
+        const sameId = status === 0 || status === 503;
+        patch(placeholderId, {
+          status: "failed",
+          localError: handleError(error),
+          retry: sameId ? retry : { ...retry, requestId: crypto.randomUUID() },
+        });
       } finally {
         busyRef.current = false;
         setBusy(false);
