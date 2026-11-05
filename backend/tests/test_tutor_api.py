@@ -506,3 +506,15 @@ def test_quota_uses_the_database_clock(tutor_scenario, monkeypatch):
     assert first.status_code == 201
     assert second.status_code == 429
     assert 1 <= int(second.headers["Retry-After"]) <= 60
+
+
+
+def test_new_conversations_per_day_are_capped(tutor_scenario):
+    with tutor_scenario.as_user() as client:
+        app.dependency_overrides[get_settings] = lambda: Settings(
+            tutor_provider_mode="unconfigured", app_env="test", tutor_conversations_per_day=2)
+        body = {"course_id": str(tutor_scenario.course_id)}
+        statuses = [client.post("/api/v1/tutor/conversations", json=body) for _ in range(3)]
+    assert [r.status_code for r in statuses] == [201, 201, 429]
+    assert int(statuses[2].headers["Retry-After"]) > 3600  # the window is a day
+    assert statuses[2].json()["code"] == "tutor_rate_limited"

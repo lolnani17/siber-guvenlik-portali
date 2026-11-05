@@ -69,8 +69,24 @@ async def _assert_course_access(session: AsyncSession, course_id: UUID, user_id:
     return course
 
 
-async def create_conversation(session: AsyncSession, *, user_id: UUID, course_id: UUID, title: str | None):
+async def create_conversation(session: AsyncSession, *, user_id: UUID, course_id: UUID,
+                              title: str | None, per_day: int = 50):
     await _assert_course_access(session, course_id, user_id)
+    # Same per-user advisory lock as the message quota: concurrent creates cannot both pass.
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                          {"key": str(user_id)})
+    created_today = (await session.execute(select(func.count()).where(
+        TutorConversation.user_id == user_id,
+        TutorConversation.created_at >= func.now() - timedelta(days=1),
+    ))).scalar_one()
+    if created_today >= per_day:
+        oldest = (await session.execute(select(func.min(TutorConversation.created_at)).where(
+            TutorConversation.user_id == user_id,
+            TutorConversation.created_at >= func.now() - timedelta(days=1),
+        ))).scalar_one()
+        now = (await session.execute(select(func.now()))).scalar_one()
+        await session.rollback()
+        raise TutorRateLimit(max(1, int((oldest + timedelta(days=1) - now).total_seconds())))
     conversation = TutorConversation(user_id=user_id, course_id=course_id, title=title)
     session.add(conversation)
     await session.commit()

@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     tutor_pending_lease_seconds: int = 90
     # Re-dispatches of a retryable failure with the same client_request_id (contract §3).
     tutor_max_retries: int = 2
+    # New conversations per student per rolling day (each one is a stored row).
+    tutor_conversations_per_day: int = 50
     cors_allowed_origins: str = ""
 
     model_config = SettingsConfigDict(
