@@ -3,7 +3,7 @@
 > **Durum tarihi:** 6 Kasım 2026
 > **Repo:** `lolnanil7/siber-guvenlik-portali`  
 > **Ana dal:** `main`  
-> **Son doğrulanan birleşim:** PR #22 — güncel Tutor API sözleşmesi, merge commit `343def3`
+> **Son doğrulanan birleşim:** PR #24 — handover düzeltmeleri, merge commit `6f3ca14`
 > **Belgenin amacı:** Developer A (RAG/AI), B (backend/entegrasyon) ve C (frontend) ile bunların Codex oturumları arasında güncel durum ve arayüz sözleşmelerini ortaklaştırmak.
 
 **ÖNEMLİ:** Bu belge 6 Kasım 2026'ya kadar doğrulanmış Git geçmişi ve geliştirici devir kayıtlarından derlenmiştir. **Kod ve `docs/contracts/tutor.md` gerçek teknik doğruluk kaynağıdır.** Yeni bir işe başlamadan önce `main`'i çekin ve mevcut kodu kontrol edin. Codex oturumlarının birbirleriyle kendiliğinden iletişim kurduğu varsayılmamalıdır; iletişim GitHub PR'leri, yorumları, bu belge ve ekip görüşmeleri üzerinden yürür.
@@ -329,3 +329,11 @@ Her tamamlanan işin sonunda bu bölümü güncelleyin veya PR yorumuna aynı fo
 #### Güvenli çalışma akışı
 
 Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması, `AGENTS.md`, bu handover ve `docs/contracts/tutor.md` okuması yapmalıdır. Kendi izole branch/worktree'sinde yalnız sahip olduğu dosyaları değiştirin; `architecture.pdf`, diğer geliştiricilerin branch/worktree'leri, geliştirme veritabanı ve Keycloak realm'i korunmalıdır. Diff, secrets taraması ve `git diff --check` yapın; ilgili testleri çalıştırıp gerçek sonuçları PR ve kendi tarihli handover kaydına yazın. Yalnız branch'i push edip `base: main` PR açın; force push/merge yok. Review ve merge kararı ekipte kalır.
+
+### Handoff — 2026-11-06 / Developer B — Tutor OpenAPI yanıtları
+- Branch: `fix/tutor-openapi-responses`, `origin/main` `6f3ca14` tabanlı; PR açılmadı.
+- Tamamlanan: mesaj gönderme endpoint'inin OpenAPI tanımına runtime'daki `200`/`201` `MessageSendResponse`, `202` `MessagePendingResponse` ve `Retry-After` başlıkları eklendi. HTTP runtime davranışı değiştirilmedi.
+- Değişen dosyalar: `backend/app/tutor_api/router.py`, `backend/tests/test_tutor_api.py`, `backend/tests/test_tutor_openapi.py`, `docs/contracts/tutor.md`, `handover.md`.
+- Sözleşme/güvenlik: `404 resource_not_found`, `retryable` alanının yalnız `MessageRead` içinde olması ve 202/429/503 Retry-After semantiği doğrulandı. API endpoint veya migration değişikliği yok; A'nın RAG modülleri, C'nin frontend'i ve Keycloak yapılandırması değiştirilmedi.
+- Testler ve sonuç: OpenAPI regression testleri `2 passed`; tam backend paketi izole PostgreSQL 16 veritabanında `91 passed, 0 failed, 0 skipped`. Yalnız bu test için oluşturulan veritabanına Alembic `0001`–`0004` uygulandı. Test veritabanı temizlendi; geliştirme DB'si ve Docker volume'ları korunup kontrol edildi.
+- Bekleyen: PR öncesi son diff/secrets incelemesi. Geliştirme DB'si ve Docker volume'ları korunmalı.

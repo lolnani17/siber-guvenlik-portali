@@ -266,7 +266,7 @@ Errors use `application/problem+json` with stable `type`, `title`, `status`, `de
 | `503` | `tutor_provider_unavailable` / `tutor_provider_rate_limited` | No configured provider, unavailable provider, or upstream rate limit. Upstream `Retry-After` is bounded and propagated. |
 | `504` | `tutor_provider_timeout` | Provider exceeded configured timeout. The idempotency key is not dispatched again automatically. |
 
-The runtime behavior above is authoritative. The generated FastAPI OpenAPI schema currently lists only `200` for `POST /tutor/conversations/{conversation_id}/messages`, although runtime responses include `201`, `200`, and `202`; the route's OpenAPI response metadata should be synchronized separately before generated clients rely on it.
+The generated FastAPI OpenAPI schema documents `200` and `201` with the `MessageSendResponse` schema and `202` with `MessagePendingResponse`. The `202` response includes `Retry-After`; the `429` quota response also includes it, and the `503` response includes it for upstream rate limiting. Error responses use `ProblemDetails`. `retryable` is a `MessageRead` history field, not a `ProblemDetails` field. Runtime status and header behavior remains authoritative.
 
 ## 6. Configurable limits and operational events
 
