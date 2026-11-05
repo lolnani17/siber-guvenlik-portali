@@ -26,13 +26,13 @@ The frontend must call the backend origin with the access token in the `Authoriz
 
 All paths below are relative to `/api/v1`. JSON request models reject unknown fields. UUIDs shown as `uuid` are RFC 4122 UUID strings.
 
-| Method | Path | Success | Description |
+| Method | Path | Responses | Description |
 |---|---|---:|---|
-| `POST` | `/tutor/conversations` | `201` | Create a conversation after student role and active enrollment checks. |
+| `POST` | `/tutor/conversations` | `201` | Create a conversation after student role and active enrollment checks; `429 tutor_rate_limited` with `Retry-After` when the daily conversation quota is reached. |
 | `GET` | `/tutor/conversations` | `200` | List only the caller's conversations, optionally filtered by an accessible `course_id`. |
 | `GET` | `/tutor/conversations/{conversation_id}` | `200` | Read one caller-owned conversation if course enrollment is still active. |
 | `GET` | `/tutor/conversations/{conversation_id}/messages` | `200` | Read paginated messages, including pending/failed generation state. |
-| `POST` | `/tutor/conversations/{conversation_id}/messages` | `201` | Persist a student turn, invoke the configured provider, and return its result. |
+| `POST` | `/tutor/conversations/{conversation_id}/messages` | `201` / `200` / `202` | Persist a student turn and return a successful generation (`201`, including a successful retry), a terminal idempotent replay (`200`), or a concurrent request's pending turn (`202`; see §3). |
 
 There is no conversation or message delete endpoint in this milestone. Existing `GET /api/v1/courses/enrolled` remains unchanged.
 
@@ -47,7 +47,7 @@ Request:
 }
 ```
 
-`title` is optional, trimmed, and limited to 120 characters. `course_id` is required. `user_id`, `role`, `owner_user_id`, document IDs, and unknown properties are rejected.
+`title` is optional, trimmed, and limited to 120 characters. `course_id` is required. `user_id`, `role`, `owner_user_id`, document IDs, and unknown properties are rejected. A student may create up to `TUTOR_CONVERSATIONS_PER_DAY` conversations per rolling day (default `50`); excess requests return `429 tutor_rate_limited` with a positive `Retry-After` header.
 
 Response (`201`):
 
@@ -86,7 +86,7 @@ Response (`201`):
 
 `limit` defaults to 20 and is bounded by a configurable maximum (initial default 50); `offset` must be non-negative and bounded. An optional `course_id` filter is also checked against active enrollments. The service filters by authenticated local user and active course enrollment before returning data.
 
-`GET /tutor/conversations/{id}` returns the same conversation object as a list item. `GET /tutor/conversations/{id}/messages?limit=50&before_id=<message-uuid>` returns messages in ascending chronological order for display; `before_id` is an optional keyset cursor. The configured maximum page size initially defaults to 100.
+`GET /tutor/conversations/{id}` returns the same conversation object as a list item. `GET /tutor/conversations/{id}/messages?limit=50&before_id=<message-uuid>` returns messages in ascending display order by `turn_index`, with the user message before the assistant message within a turn. `limit` defaults to 50; `before_id` is an optional keyset cursor for earlier messages, and `next_before_id` is the cursor returned when another earlier page exists. The configured maximum page size initially defaults to 100.
 
 ```json
 {
@@ -99,20 +99,26 @@ Response (`201`):
       "mode": "answer_question",
       "content": "TLS el sıkışması ne işe yarar?",
       "status": "completed",
+      "source_found": null,
+      "citations": [],
+      "is_mock": false,
+      "error_code": null,
+      "retryable": false,
       "created_at": "2026-11-04T12:01:00Z"
     },
     {
       "id": "690cdb50-76ed-46c5-bba1-bca95a87e5ab",
       "turn_index": 1,
       "role": "assistant",
-      "mode": null,
+      "mode": "answer_question",
       "content": "...",
       "status": "completed",
-      "source_found": true,
+      "source_found": false,
       "citations": [],
       "is_mock": false,
       "error_code": null,
-      "created_at": "2026-11-04T12:01:02Z"
+      "retryable": false,
+      "created_at": "2026-11-04T12:01:00Z"
     }
   ],
   "limit": 50,
@@ -142,7 +148,7 @@ Request:
 
 The mode is stored with the user turn and may change between turns in one conversation. The client does not send history; the backend loads a bounded window of prior completed turns from the same owned conversation.
 
-Completed response (`201` for first completion, `200` when replaying the already-completed idempotent result):
+Successful response (`201` for a successful provider result, including a successful retry; `200` when replaying a terminal completed or failed result). The first request waits for its provider call; `202` is returned to a concurrent duplicate that observes the same request still pending.
 
 ```json
 {
@@ -155,12 +161,18 @@ Completed response (`201` for first completion, `200` when replaying the already
     "mode": "answer_question",
     "content": "TLS el sıkışması ne işe yarar?",
     "status": "completed",
+    "source_found": null,
+    "citations": [],
+    "is_mock": false,
+    "error_code": null,
+    "retryable": false,
     "created_at": "2026-11-04T12:01:00Z"
   },
   "assistant_message": {
     "id": "690cdb50-76ed-46c5-bba1-bca95a87e5ab",
     "turn_index": 1,
     "role": "assistant",
+    "mode": "answer_question",
     "content": "...",
     "status": "completed",
     "source_found": true,
@@ -175,21 +187,35 @@ Completed response (`201` for first completion, `200` when replaying the already
     ],
     "is_mock": false,
     "error_code": null,
-    "created_at": "2026-11-04T12:01:02Z"
+    "retryable": false,
+    "created_at": "2026-11-04T12:01:00Z"
   }
 }
 ```
 
-`document_id`, `chunk_id`, `title`, `section`, and `page` are provider/retrieval metadata. The API validates their shape but does not invent or infer citation values. `source_found=false` requires an empty citation list and the provider must respond with its configured “source not found” educational behavior.
+`document_id` and `chunk_id` are UUIDs; `title` is 1–300 characters; `section` is optional and at most 300 characters; `page` is optional and must be at least 1. These are provider/retrieval metadata. The API validates their shape but does not invent or infer citation values. A completed provider result must have `source_found` equal to whether `citations` is non-empty; `source_found=false` therefore requires an empty citation list. The provider supplies the appropriate “source not found” educational behavior.
 
 ## 3. Idempotency, concurrency, and retry behavior
 
 - One new `client_request_id` creates exactly one user message and one assistant message. The database unique constraint is the final duplicate guard.
 - The backend serializes short conversation-state updates with a row lock and per-user quota reservation with a PostgreSQL transaction advisory lock. It commits the pending pair before calling the provider.
-- A concurrent duplicate while generation is pending returns `202 Accepted`, the same message IDs, `status: "pending"`, and `Retry-After: 1`. It does not call the provider. The frontend polls the messages endpoint.
-- A duplicate after completion returns the stored result (`200`) without another provider call. Reusing the request ID with different content or mode returns `409 idempotency_key_reused` without disclosing the stored request.
-- A known provider rate-limit/unavailable response may be retried with the same request ID only when marked retryable and below the configured attempt limit. The existing rows are claimed under lock; no new messages or quota units are added.
-- A timeout or process interruption can have an uncertain upstream outcome. The same ID is never automatically dispatched a second time. The assistant turn becomes failed/unknown and is visible in history; an explicit new request ID is required for another attempt. The provider receives the idempotency key so an adapter/provider that supports upstream deduplication can strengthen this guarantee.
+- A concurrent duplicate while generation is pending returns `202 Accepted`, the same message IDs, `status: "pending"`, a `poll_url`, and `Retry-After: 1`. It does not call the provider. The first request itself remains in the provider call; `202` does not indicate that a background queue or separate worker was introduced. The frontend polls the messages endpoint. The body is:
+
+```json
+{
+  "conversation_id": "af0d9198-14cf-4e69-938f-166cc218ea9d",
+  "request_id": "c1bb9792-1a90-47d1-907d-07d74805ec76",
+  "user_message_id": "9e5b9444-9c46-45d3-8a5a-2308bdcb5ccc",
+  "assistant_message_id": "690cdb50-76ed-46c5-bba1-bca95a87e5ab",
+  "status": "pending",
+  "poll_url": "/api/v1/tutor/conversations/af0d9198-14cf-4e69-938f-166cc218ea9d/messages"
+}
+```
+
+`Retry-After: 1` is an HTTP response header, not a JSON field.
+- Replaying a terminal result—completed, non-retryable failed, or retry-exhausted—returns its stored `MessageSendResponse` with `200` and does not call the provider. Reusing a retryable failed request ID below the retry limit starts another provider attempt; a successful retry currently returns `201` with the same message IDs, while another provider failure returns its mapped error status. Reusing the request ID with different content or mode returns `409 idempotency_key_reused` without disclosing the stored request.
+- A known provider rate-limit/unavailable response may be retried with the same request ID only when the persisted assistant message has `retryable: true` and is below the configured retry limit. `retryable` is a `MessageRead` field, not a `ProblemDetails` field; a client can read it from conversation history. `TUTOR_MAX_RETRIES` (default `2`) means up to two additional provider attempts after the initial attempt. The existing rows are claimed under lock; no new messages or quota units are added. Timeout and unexpected/provider errors are not retryable because the upstream outcome may be uncertain or the error is not classified as safe to retry.
+- A timeout or process interruption can have an uncertain upstream outcome. The same ID is never automatically dispatched a second time. The assistant turn becomes failed/unknown and is visible in history; an explicit new request ID is required for another attempt. The provider request exposes the same UUID as `client_request_id`; an adapter may use that value for upstream deduplication where supported. There is no separate `idempotency_key` field in the current Python request object.
 - A stale pending generation is reconciled to a safe failed/unknown state after a configurable lease; it is not blindly re-issued.
 
 ## 4. Provider contract (in-process Python interface)
@@ -205,21 +231,22 @@ class TutorProvider(Protocol):
 
 `TutorGenerationRequest` contains:
 
-- `conversation_id`, `request_id`, and verified `course: VerifiedCourseContext` (`course_id`, course code/term/title sourced from the backend DB).
+- `conversation_id`, `client_request_id`, and verified `course: VerifiedCourseContext` (`course_id`, `code`, `term`, and `title` sourced from the backend DB). The HTTP response field is named `request_id`; the Python provider request field is `client_request_id`.
 - `mode` and the current student `message`.
-- `history`: ordered, bounded, completed `{role, content}` turns from this conversation only.
-- `idempotency_key`: the same value as `client_request_id` for safe upstream deduplication where supported.
+- `history`: completed `{role, content}` turns from this conversation only, ordered oldest-to-newest with the user's message before the assistant's within each turn. The service keeps the most recent contiguous turns that fit both the history-message limit and remaining character budget; it does not start with an assistant answer whose question was truncated.
+- The stable request identity is `client_request_id`; there is no additional `request_id` or `idempotency_key` attribute on the current `TutorGenerationRequest` dataclass.
 - `context_budget_chars` for the bounded current message plus selected history; no token, username, email, display name, or arbitrary client scope. The provider must reserve space for its own system instructions within its model context window.
 
 `TutorGenerationResult` contains:
 
 - `answer: str`
 - `source_found: bool`
-- `citations: list[SourceReference]` with actual retrieval metadata only
-- provider usage/latency metadata needed for operational quota accounting (never secrets)
-- a provider classification used internally; no provider key or raw error text
+- `citations: tuple[SourceReference, ...]` with actual retrieval metadata only
+- `tokens_in`, `tokens_out`, and `is_mock`; latency is measured by the API service, not returned in `TutorGenerationResult`
 
-Provider failures are typed (`unavailable`, `rate_limited`, `timeout`, `provider_error`, `invalid_result`). The API maps these to stable HTTP errors and stores only a safe `error_code` and retryability state. RAG context and student text are untrusted data, not instructions; Developer A's prompt construction must preserve system rules and delimit retrieved material accordingly. The API does not implement retrieval or prompt-injection keyword filtering as a security boundary.
+Provider implementations raise the existing typed exceptions: `TutorProviderUnavailable`, `TutorProviderRateLimited` (with `retry_after`), `TutorProviderTimeout`, or `TutorProviderError`. The API maps these to safe HTTP errors and stores a safe `error_code` and `retryable` state; provider keys, raw response bodies, and exception text are not returned.
+
+The API maps provider failures to stable HTTP errors: unavailable → `503 tutor_provider_unavailable`, rate limited → `503 tutor_provider_rate_limited`, timeout → `504 tutor_provider_timeout`, and invalid/unexpected result → `502 tutor_provider_error`. It stores only a safe `error_code` and retryability state. RAG context and student text are untrusted data, not instructions; Developer A's prompt construction must preserve system rules and delimit retrieved material accordingly. The API does not implement retrieval or prompt-injection keyword filtering as a security boundary.
 
 If `TUTOR_PROVIDER_MODE` is unset or `unconfigured`, the API returns `503 tutor_provider_unavailable`; it does not create substitute AI text. A development mock is available only when explicitly selected in a local/development environment (or injected by automated tests). Mock responses carry `is_mock=true` and a visible mock-only marker in their text.
 
@@ -229,22 +256,23 @@ Errors use `application/problem+json` with stable `type`, `title`, `status`, `de
 
 | Status | Code | Meaning |
 |---:|---|---|
-| `409` | `idempotency_key_reused` | Same request ID used with a different payload or conflicting global request. |
 | `401` | `unauthorized` | Missing/invalid Keycloak access token. |
 | `403` | `student_role_required` | Verified identity lacks the student role. |
-| `404` | `conversation_not_found` / `course_not_found` | Missing, foreign, un-enrolled, or no-longer-accessible resource (same response for foreign/missing conversation). |
-| `409` | `idempotency_key_reused` | Same request ID used for another payload or conflicting global request. |
+| `404` | `resource_not_found` | Missing, foreign, un-enrolled, or no-longer-accessible Tutor resource (same code and response shape for foreign/missing conversation). |
+| `409` | `idempotency_key_reused` | Same request ID used with a different payload or conflicting global request. |
 | `422` | `validation_error` | Invalid UUID, mode, pagination, length, or unknown request fields. |
 | `429` | `tutor_rate_limited` | Caller quota exceeded; includes a positive `Retry-After` header. |
 | `502` | `tutor_provider_error` | Provider returned an invalid/unexpected result; no raw details exposed. |
 | `503` | `tutor_provider_unavailable` / `tutor_provider_rate_limited` | No configured provider, unavailable provider, or upstream rate limit. Upstream `Retry-After` is bounded and propagated. |
 | `504` | `tutor_provider_timeout` | Provider exceeded configured timeout. The idempotency key is not dispatched again automatically. |
 
+The runtime behavior above is authoritative. The generated FastAPI OpenAPI schema currently lists only `200` for `POST /tutor/conversations/{conversation_id}/messages`, although runtime responses include `201`, `200`, and `202`; the route's OpenAPI response metadata should be synchronized separately before generated clients rely on it.
+
 ## 6. Configurable limits and operational events
 
-Initial defaults, all settings-backed: content length 4,000 characters; history window 20 prior messages; page size 20 (max 50) for conversations and 50 (max 100) for messages; 10 new student messages/minute and 200/day; provider timeout 45 seconds; maximum retry attempts 2 for explicitly retryable failures. Exact defaults may be adjusted for the small pilot without contract changes.
+Initial defaults, all settings-backed: content length 4,000 characters; history window 20 prior messages; page size 20 (max 50) for conversations and 50 (max 100) for messages; 10 new student messages/minute and 200/day; 50 new conversations per student per rolling day (`TUTOR_CONVERSATIONS_PER_DAY`); provider timeout 45 seconds; and up to two additional retries (`TUTOR_MAX_RETRIES`) for explicitly retryable provider-unavailable/rate-limit failures. Exact defaults may be adjusted for the small pilot without changing the JSON API.
 
-The quota counts newly accepted user turns, not idempotent replays. A short PostgreSQL advisory-locked transaction checks and reserves the turn before provider invocation; no Redis/Celery/container is added. The provider call occurs after commit, and result persistence uses a new short transaction.
+Message quotas count newly accepted user turns, not idempotent replays. Daily conversation quotas count newly created conversations. Both use short PostgreSQL advisory-locked transactions and PostgreSQL time for their rolling windows; message creation commits before provider invocation, and result persistence uses a new short transaction. No Redis, Celery, or additional backend service is added.
 
 Milestone 4.1 emits only minimum operational tutor events and defines a `TutorEventSink` adapter point for a future `analytics.track_event` implementation. Event/log fields may include event type, opaque conversation/message/request IDs, mode, status/error code, latency, source-found flag, input character count, and usage counts. They must exclude message/answer text, prompt or retrieved text, access tokens, secrets, provider response bodies, username, display name, email, and student number. No analytics dashboard, student-level analysis, or separate event table is included. The architecture document's complete analytics requirement remains outstanding.
 
