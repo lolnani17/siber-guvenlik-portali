@@ -175,10 +175,13 @@ Completed response (`201` for first completion, `200` when replaying the already
     ],
     "is_mock": false,
     "error_code": null,
+    "retryable": false,
     "created_at": "2026-11-04T12:01:02Z"
   }
 }
 ```
+
+`retryable` is `true` only on a `failed` assistant message whose failure may be resent with the **same** `client_request_id` (provider unavailable or rate-limited, retries left). For any other failure the client must send a new `client_request_id` to try again.
 
 `document_id`, `chunk_id`, `title`, `section`, and `page` are provider/retrieval metadata. The API validates their shape but does not invent or infer citation values. `source_found=false` requires an empty citation list and the provider must respond with its configured “source not found” educational behavior.
 
@@ -205,10 +208,10 @@ class TutorProvider(Protocol):
 
 `TutorGenerationRequest` contains:
 
-- `conversation_id`, `request_id`, and verified `course: VerifiedCourseContext` (`course_id`, course code/term/title sourced from the backend DB).
+- `conversation_id`, `client_request_id`, and verified `course: VerifiedCourseContext` (`course_id`, course code/term/title sourced from the backend DB).
 - `mode` and the current student `message`.
-- `history`: ordered, bounded, completed `{role, content}` turns from this conversation only.
-- `idempotency_key`: the same value as `client_request_id` for safe upstream deduplication where supported.
+- `history`: completed `{role, content}` turns from this conversation only, oldest first, the student's message before the answer within a turn; bounded by the history window and the character budget (most recent turns kept).
+- `client_request_id` doubles as the idempotency key for upstream deduplication where a provider supports it.
 - `context_budget_chars` for the bounded current message plus selected history; no token, username, email, display name, or arbitrary client scope. The provider must reserve space for its own system instructions within its model context window.
 
 `TutorGenerationResult` contains:
@@ -216,8 +219,8 @@ class TutorProvider(Protocol):
 - `answer: str`
 - `source_found: bool`
 - `citations: list[SourceReference]` with actual retrieval metadata only
-- provider usage/latency metadata needed for operational quota accounting (never secrets)
-- a provider classification used internally; no provider key or raw error text
+- `tokens_in` / `tokens_out` usage counts (optional; latency is measured by the API)
+- `is_mock` (default `false`); no provider key or raw error text
 
 Provider failures are typed (`unavailable`, `rate_limited`, `timeout`, `provider_error`, `invalid_result`). The API maps these to stable HTTP errors and stores only a safe `error_code` and retryability state. RAG context and student text are untrusted data, not instructions; Developer A's prompt construction must preserve system rules and delimit retrieved material accordingly. The API does not implement retrieval or prompt-injection keyword filtering as a security boundary.
 
@@ -229,10 +232,9 @@ Errors use `application/problem+json` with stable `type`, `title`, `status`, `de
 
 | Status | Code | Meaning |
 |---:|---|---|
-| `409` | `idempotency_key_reused` | Same request ID used with a different payload or conflicting global request. |
 | `401` | `unauthorized` | Missing/invalid Keycloak access token. |
 | `403` | `student_role_required` | Verified identity lacks the student role. |
-| `404` | `conversation_not_found` / `course_not_found` | Missing, foreign, un-enrolled, or no-longer-accessible resource (same response for foreign/missing conversation). |
+| `404` | `resource_not_found` | Missing, foreign, un-enrolled, or no-longer-accessible conversation or course. One code for all of them, so a response never reveals whether a foreign conversation exists. |
 | `409` | `idempotency_key_reused` | Same request ID used for another payload or conflicting global request. |
 | `422` | `validation_error` | Invalid UUID, mode, pagination, length, or unknown request fields. |
 | `429` | `tutor_rate_limited` | Caller quota exceeded; includes a positive `Retry-After` header. |
