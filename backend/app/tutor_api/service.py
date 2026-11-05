@@ -116,6 +116,16 @@ async def get_completed_answer(session: AsyncSession, *, user_id: UUID, message_
     await get_conversation(session, user_id=user_id, conversation_id=message.conversation_id)
     return message
 
+
+async def set_feedback(session: AsyncSession, *, user_id: UUID, message_id: UUID,
+                       rating: int | None):
+    """Record the caller's rating of one of their own completed answers."""
+    message = await get_completed_answer(session, user_id=user_id, message_id=message_id)
+    message.feedback = rating
+    message.feedback_at = datetime.now(UTC) if rating is not None else None
+    await session.commit()
+    return message
+
 async def list_messages(session: AsyncSession, *, conversation: TutorConversation,
                         limit: int, before_id: UUID | None):
     statement = select(TutorMessage).where(TutorMessage.conversation_id == conversation.id)

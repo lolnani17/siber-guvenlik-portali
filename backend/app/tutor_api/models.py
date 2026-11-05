@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -49,6 +50,10 @@ class TutorMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "tutor_messages"
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="ck_tutor_messages_role"),
+        CheckConstraint(
+            "feedback IS NULL OR (feedback IN (-1, 1) AND role = 'assistant')",
+            name="ck_tutor_messages_feedback",
+        ),
         CheckConstraint(
             "status IN ('pending', 'completed', 'failed')",
             name="ck_tutor_messages_status",
@@ -96,6 +101,9 @@ class TutorMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     attempt_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    # Student's verdict on an answer: 1 helpful, -1 not helpful, None not rated.
+    feedback: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     generation_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_in: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -399,3 +399,27 @@ def test_http_202_and_pending_polling_contract(tutor_scenario, monkeypatch):
     assert response.json()["assistant_message_id"]
     assert polled.status_code == 200
     assert any(item["status"] == "pending" for item in polled.json()["items"])
+
+
+def test_student_rates_only_their_own_completed_answers(tutor_scenario):
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        conversation = client.post("/api/v1/tutor/conversations",
+                                   json={"course_id": str(tutor_scenario.course_id)}).json()
+        sent = client.post(f"/api/v1/tutor/conversations/{conversation['id']}/messages",
+                           json={"client_request_id": str(uuid4()), "mode": "answer_question",
+                                 "content": "Firewall?"}).json()
+        answer_id, question_id = sent["assistant_message"]["id"], sent["user_message"]["id"]
+        up = client.put(f"/api/v1/tutor/messages/{answer_id}/feedback", json={"rating": 1})
+        listed = client.get(f"/api/v1/tutor/conversations/{conversation['id']}/messages").json()
+        cleared = client.put(f"/api/v1/tutor/messages/{answer_id}/feedback", json={"rating": None})
+        on_question = client.put(f"/api/v1/tutor/messages/{question_id}/feedback",
+                                 json={"rating": -1})
+        invalid = client.put(f"/api/v1/tutor/messages/{answer_id}/feedback", json={"rating": 5})
+    with tutor_scenario.as_user(tutor_scenario.other) as client:
+        foreign = client.put(f"/api/v1/tutor/messages/{answer_id}/feedback", json={"rating": -1})
+
+    assert up.status_code == 200 and up.json()["feedback"] == 1
+    assert next(m for m in listed["items"] if m["id"] == answer_id)["feedback"] == 1
+    assert cleared.status_code == 200 and cleared.json()["feedback"] is None
+    assert on_question.status_code == 404 and foreign.status_code == 404
+    assert invalid.status_code == 422

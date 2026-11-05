@@ -33,6 +33,7 @@ All paths below are relative to `/api/v1`. JSON request models reject unknown fi
 | `GET` | `/tutor/conversations/{conversation_id}` | `200` | Read one caller-owned conversation if course enrollment is still active. |
 | `GET` | `/tutor/conversations/{conversation_id}/messages` | `200` | Read paginated messages, including pending/failed generation state. |
 | `POST` | `/tutor/conversations/{conversation_id}/messages` | `201` | Persist a student turn, invoke the configured provider, and return its result. |
+| `PUT` | `/tutor/messages/{message_id}/feedback` | `200` | Student rates one of their own completed answers: `{"rating": 1}` helpful, `-1` not helpful, `null` takes it back. Returns the message with `feedback`; foreign, missing or non-answer IDs are `404`. |
 
 There is no conversation or message delete endpoint in this milestone. Existing `GET /api/v1/courses/enrolled` remains unchanged.
 
