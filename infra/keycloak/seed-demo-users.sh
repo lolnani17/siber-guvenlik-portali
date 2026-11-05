@@ -11,9 +11,20 @@ KC_BOOTSTRAP_ADMIN_PASSWORD=$(env_value KC_BOOTSTRAP_ADMIN_PASSWORD)
 DEMO_USER_PASSWORD=$(env_value DEMO_USER_PASSWORD)
 : "${DEMO_USER_PASSWORD:?Set DEMO_USER_PASSWORD in .env}"
 KC="docker exec siber-portal-keycloak /opt/keycloak/bin/kcadm.sh"
+# Secrets go through stdin into KC_CLI_PASSWORD (read by kcadm), never through argv, so
+# they do not show up in `ps` on the host or in the container. printf is a shell builtin.
+kc_secret() {
+  secret=$1; shift
+  printf '%s\n' "$secret" | docker exec -i siber-portal-keycloak sh -c \
+    'IFS= read -r KC_CLI_PASSWORD; export KC_CLI_PASSWORD; exec /opt/keycloak/bin/kcadm.sh "$@"' kcadm "$@"
+}
 
-$KC config credentials --server http://localhost:8080 --realm master \
-  --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
+kc_secret "$KC_BOOTSTRAP_ADMIN_PASSWORD" config credentials --server http://localhost:8080 \
+  --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null
+
+# Realms imported before brute-force protection was added to the realm JSON.
+$KC update realms/siber-portal -s bruteForceProtected=true -s failureFactor=10 \
+  -s waitIncrementSeconds=60 -s maxFailureWaitSeconds=900
 
 # Realms imported before the audience-mapper fix lack aud=portal-api (every API call 401s).
 web_id=$($KC get clients -r siber-portal -q clientId=portal-web --fields id --format csv --noquotes)
@@ -27,7 +38,7 @@ seed() {
     $KC create users -r siber-portal -s username="$username" -s enabled=true \
       -s firstName="$first" -s lastName="Demo" -s email="$username@demo.local" -s emailVerified=true >/dev/null
   fi
-  $KC set-password -r siber-portal --username "$username" --new-password "$DEMO_USER_PASSWORD"
+  kc_secret "$DEMO_USER_PASSWORD" set-password -r siber-portal --username "$username"
   $KC add-roles -r siber-portal --uusername "$username" --rolename "$role"
   echo "ready: $username ($role)"
 }
