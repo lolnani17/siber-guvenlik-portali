@@ -8,10 +8,13 @@ export function ListenButton({
   messageId,
   token,
   voiceLabel,
+  autoPlay = false,
 }: {
   messageId: string;
   token: () => string;
   voiceLabel: string;
+  /** Voice conversation mode: read the answer aloud as soon as it arrives. */
+  autoPlay?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
   const player = useRef<HTMLAudioElement>(null);
@@ -41,6 +44,18 @@ export function ListenButton({
       setState("error");
     }
   };
+
+  const toggleRef = useRef(toggle);
+  useEffect(() => {
+    toggleRef.current = toggle;
+  });
+  useEffect(() => {
+    if (!autoPlay) return;
+    // Deferred so the <audio> element is mounted; the student's mic click earlier counts as
+    // the user gesture browsers require for playback with sound.
+    const id = setTimeout(() => void toggleRef.current(), 0);
+    return () => clearTimeout(id);
+  }, [autoPlay]);
 
   return (
     <div className="mt-2 flex items-center gap-2 text-xs text-muted">

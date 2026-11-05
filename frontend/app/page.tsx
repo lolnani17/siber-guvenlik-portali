@@ -156,6 +156,11 @@ export default function Home() {
   const [banner, setBanner] = useState<string | null>(null);
   const [showThreads, setShowThreads] = useState(false);
   const [voice, setVoice] = useState<VoiceConfig | null>(null);
+  // Voice conversation: spoken questions are sent right away and answers are read aloud.
+  // Text stays on screen either way, and typing keeps working in the same conversation.
+  const [voiceChat, setVoiceChat] = useState(false);
+  const voiceChatRef = useRef(false);
+  const [autoPlayId, setAutoPlayId] = useState<string | null>(null);
   const userRef = useRef<User | null>(null);
   const busyRef = useRef(false); // state lags a render behind; a double Enter must not send twice
   const bottom = useRef<HTMLDivElement>(null);
@@ -251,6 +256,7 @@ export default function Home() {
             ? { ...retry, requestId: answer.retryable ? retry.requestId : crypto.randomUUID() }
             : undefined;
         patch(placeholderId, { ...answer, id: placeholderId, serverId: answer.id, retry: again });
+        if (voiceChatRef.current && answer.status === "completed") setAutoPlayId(answer.id);
       } catch (error) {
         // Only a lost response (network error) or a retryable 503 may be resent with the same
         // ID (contract §3). After a 504/502 the server has stored a final failure for that ID,
@@ -494,6 +500,7 @@ export default function Home() {
                       voice?.speech_output && m.status === "completed" && m.content ? (
                         <ListenButton
                           messageId={m.serverId ?? m.id}
+                          autoPlay={!!autoPlayId && (m.serverId ?? m.id) === autoPlayId}
                           token={token}
                           voiceLabel={voice.voice_label ?? "Yapay ses"}
                         />
@@ -517,7 +524,8 @@ export default function Home() {
           }}
         >
           <div className="mx-auto max-w-3xl">
-            <div role="radiogroup" aria-label="İstek türü" className="mb-2 flex gap-1">
+            <div className="mb-2 flex flex-wrap items-center gap-1">
+              <div role="radiogroup" aria-label="İstek türü" className="flex gap-1">
               {MODES.map((m) => (
                 <button
                   key={m.value}
@@ -534,6 +542,26 @@ export default function Home() {
                   {m.label}
                 </button>
               ))}
+              </div>
+              {voice?.speech_input && voice.speech_output && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={voiceChat}
+                  onClick={() => {
+                    voiceChatRef.current = !voiceChat;
+                    setVoiceChat(!voiceChat);
+                  }}
+                  title="Açıkken sesli sorun hemen gönderilir; cevap hem yazılı gösterilir hem sesli okunur."
+                  className={`ml-auto rounded-full px-3 py-1 text-xs font-medium ${
+                    voiceChat
+                      ? "bg-accent text-white dark:text-black"
+                      : "border border-border text-muted hover:border-accent"
+                  }`}
+                >
+                  {voiceChat ? "🔊 Sesli sohbet açık" : "🔈 Sesli sohbet"}
+                </button>
+              )}
             </div>
             <div className="flex items-end gap-2">
               <textarea
@@ -555,7 +583,11 @@ export default function Home() {
                 <MicButton
                   token={token}
                   disabled={busy}
-                  onText={(text) => setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))}
+                  onText={(text) =>
+                    voiceChat
+                      ? send(text)
+                      : setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))
+                  }
                   onError={setBanner}
                 />
               )}
