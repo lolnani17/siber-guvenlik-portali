@@ -80,8 +80,14 @@ jobs:
         run: npm ci
       - if: steps.present.outputs.yes == 'true'
         run: npm run lint
+      # Next 16 generates route types (LayoutProps, PageProps) at build time; generate them
+      # first so the type check does not depend on a previous build.
+      - if: steps.present.outputs.yes == 'true'
+        run: npx next typegen
       - if: steps.present.outputs.yes == 'true'
         run: npx tsc --noEmit
+      - if: steps.present.outputs.yes == 'true'
+        run: npm test --if-present
       - if: steps.present.outputs.yes == 'true'
         run: npm run build
       - name: Dependency audit (report only)
