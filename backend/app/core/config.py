@@ -31,7 +31,9 @@ class Settings(BaseSettings):
 
     # LLM gateway (Developer A). Model names use LiteLLM's "provider/model" format,
     # e.g. "openai/gpt-4o-mini", "dashscope/qwen-plus", "ollama/qwen2.5:3b".
-    llm_tutor_model: str = "openai/gpt-4o-mini"
+    # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
+    # silently switch provider, embedding space or refusal threshold.
+    llm_tutor_model: str = "gemini/gemini-3.5-flash"
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
@@ -48,14 +50,14 @@ class Settings(BaseSettings):
     llm_reasoning_token_headroom: int = 1024
     # Ollama defaults to a small context window that silently truncates the sources.
     llm_context_tokens: int = 8192
-    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_model: str = "ollama/bge-m3"
     embedding_dimensions: int = 1024
     embedding_api_key: SecretStr | None = None
-    embedding_api_base: str | None = None
+    embedding_api_base: str | None = "http://localhost:11434"
 
     # Retrieval
     rag_top_k: int = 6
-    rag_min_similarity: float = 0.3
+    rag_min_similarity: float = 0.33
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",

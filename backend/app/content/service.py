@@ -134,6 +134,9 @@ async def search(
         "embedding_model": settings.embedding_model,
         "limit": CANDIDATES_PER_RETRIEVER,
     }
+    # With a WHERE on course/model, HNSW may stop after ef_search candidates and return too
+    # few rows once several courses exist; iterative scan keeps searching (pgvector >= 0.8).
+    await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
     vector_rows = (
         await session.execute(
             text(

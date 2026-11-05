@@ -6,6 +6,8 @@ FastAPI tabanlı modüler monolit prototipidir. Yerel altyapıda portal API'si i
 
 - Python 3.12
 - Docker Desktop (Docker Compose v2)
+- Ollama (arama embedding'leri `bge-m3`, internetsiz yedek cevap modeli `gemma3:4b`)
+- Node.js 20.9+ (web uygulaması)
 
 ## Windows PowerShell ile çalıştırma
 
@@ -128,7 +130,7 @@ Set-Location backend
 alembic upgrade head
 python scripts/ingest_pdf.py C:\yol\kitap.pdf --title "Kitap adı"
 python scripts/ask.py "SQL injection nedir?" --show-sources
-python scripts/run_eval.py evals/rag_eval.jsonl
+python scripts/run_eval.py evals/nist_tr.jsonl   # kendi setiniz için: evals/rag_eval.example.jsonl biçimi
 ```
 
 Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
