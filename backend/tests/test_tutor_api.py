@@ -287,11 +287,27 @@ def test_retryable_provider_failure_reuses_same_rows(tutor_scenario):
         path = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
         body = {"client_request_id": request_id, "mode": "answer_question", "content": "Retry safely"}
         first = client.post(path, json=body)
+        failed_history = client.get(path).json()["items"]
         second = client.post(path, json=body)
     assert first.status_code == 503
+    assert first.json()["code"] == "tutor_provider_unavailable"
+    failed_assistant = next(item for item in failed_history if item["role"] == "assistant")
+    assert failed_assistant["retryable"] is True
     assert second.status_code == 201
     assert provider.calls == 2
     assert second.json()["assistant_message"]["content"] == "Recovered"
+
+
+def test_sending_to_missing_conversation_returns_resource_not_found(tutor_scenario):
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        response = client.post(
+            f"/api/v1/tutor/conversations/{uuid4()}/messages",
+            json={"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Question"},
+        )
+
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["code"] == "resource_not_found"
 
 
 def test_concurrent_idempotent_requests_call_provider_once(tutor_scenario):
