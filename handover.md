@@ -257,3 +257,33 @@ Her tamamlanan işin sonunda bu bölümü güncelleyin veya PR yorumuna aynı fo
 ```
 
 **Şu anki sıradaki hareket:** B yeni büyük backend özelliği başlatmak yerine C frontend entegrasyonuna ve A RAG adapter'ına destek verir. İlk somut başarı ölçütü **sitede giriş yapmış öğrencinin, yetkili ders bağlamında gerçek kaynaklı AI yanıtı almasıdır.**
+
+### Son handoff — 2026-11-05 / Developer C
+- Branch ve PR: `feature/frontend-ui` (`origin/feature/web-tutor` üzerinden açıldı); PR hedefi `feature/web-tutor`. Henüz commit/push yok.
+- Son merge commit (varsa): yok.
+- Tamamlanan iş: Penpot tasarımına göre frontend ekranları (öğrenci: Derslerin, ders ana sayfası, AI Tutor, Hocayla ders, Quiz/sonuç, Gelişimim; hoca: Derslerim, Ders özeti, Öğrenciler). Tutor sohbet mantığı (polling, retry, `is_mock` etiketi, kaynak numaraları) `components/tutor-chat.tsx`'e taşındı; rol bazlı yönlendirme ve ortak `SessionProvider` eklendi. Ekran/API tablosu `frontend/README.md`'de.
+- Değişen modüller: yalnızca `frontend/` (app, components, lib, lib/mocks, vitest config, package.json). Backend dosyalarına dokunulmadı.
+- API/provider sözleşmesi değişti mi?: Hayır. Mevcut `/me`, `/courses/*`, `/enrollments`, `/tutor/*` uç noktaları kullanılıyor.
+- Migration ve .env.example değişikliği?: Yok. Yeni npm bağımlılıkları: `@fontsource-variable/newsreader`, `@fontsource-variable/hanken-grotesk` (CSP `font-src 'self'` ile uyumlu gömülü font), `vitest` (dev, birim testleri).
+- Çalıştırılan testler ve sonuçları: `npm test` 22/22 geçti; `npm run lint` temiz; `npx tsc --noEmit` hatasız; `npm run build` başarılı.
+- Manuel smoke test: Yalnızca giriş sayfası headless Chrome ile görüldü. Keycloak + backend yerelde açık olmadığı için giriş sonrası ekranlar gerçek API ile denenmedi; ilk ortak smoke testte doğrulanmalı.
+- Mock kalan işlevler: Ders ana sayfası, Quiz ve sonuç, Gelişimim, hoca Ders özeti. Veri yalnızca `frontend/lib/mocks/demo.ts`'de; ekranlarda "Örnek veri" uyarısı var, API hatasında mock'a düşülmüyor. Hocayla ders ekranında avatar yalnızca yer tutucu; gerçek ses/görüntü hocanın yazılı izni olmadan eklenmeyecek.
+- Bilinen risk/hata: Öğrenci kaydı yalnızca portal kullanıcı UUID'si ile yapılabiliyor (öğrenci kendi ID'sini boş ders ekranında görür). KVKK rıza ekranı backend alanı olmadığı için yok.
+- Sıradaki kişinin tam görevi: B için istekler: (1) cevap geri bildirim uç noktası, (2) atıfta `excerpt` alanı, (3) `/me` içinde KVKK rıza alanı + `/me/consent`, (4) kayıt için öğrenci arama uç noktası, (5) kalan soru hakkı bilgisi. Dokümanlardaki repo sahibi adı `lolnani17` olarak düzeltilmeli. Dijital ikizin ilk teslimde mi yoksa "Öncelik 2" mi olduğu ekipçe netleşmeli.
+- İhtiyaç duyulan onay veya dosya: PR incelemesi (Selim); ortak smoke test için çalışan Keycloak + backend.
+
+#### Developer B ve agent'ı için not (C frontend'inden çıkan backend işleri)
+Frontend bu PR'de yalnızca şu uç noktaları kullanıyor: `GET /api/v1/me`, `GET /courses/enrolled`, `GET /courses/managed`, `GET /courses/{id}` (öğrenci ve hoca ders sayfası başlığı için), `POST /courses`, `GET/POST/DELETE /courses/{id}/enrollments`, `/tutor/conversations*`. Lütfen `frontend/` altına bak (`lib/api.ts`, `lib/courses.ts`, `lib/tutor.ts`, `frontend/README.md` ekran tablosu) ve aşağıdakileri değerlendir. Sözleşme değiştiren her madde AGENTS.md ve §9 gereği önce A-B-C onayı, `docs/contracts/` güncellemesi ve versiyonlama ister; onay yoksa yapma, PR yorumu olarak sor.
+
+Eklenmesi beklenenler (öncelik sırasıyla):
+1. **KVKK + araştırma rızası:** `/me` yanıtına rıza durumu alanları ve rızayı kaydeden bir uç nokta (ör. `PUT /api/v1/me/consent`). Frontend S02 Rıza ekranı tasarımda hazır, uç nokta gelince bağlanacak.
+2. **Kayıt için öğrenci arama:** Hoca şu an öğrenciyi yalnızca portal UUID'siyle ekleyebiliyor. Hoca/admin'e kapsamlı, en az alan döndüren (id, display_name), sayfalı ve kötüye kullanıma karşı sınırlı bir arama uç noktası. Öğrenci e-postası/tam profil döndürülmemeli.
+3. **Tutor cevabına geri bildirim:** ör. `POST /tutor/conversations/{id}/messages/{message_id}/feedback` (`helpful: bool`, isteğe bağlı kısa not). Yalnızca mesajın sahibi öğrenci.
+4. **Atıflarda `excerpt`:** `SourceReference`'a kısa alıntı metni (telif §12.4 gereği kısa). Bu A'nın provider çıktısını da etkiler → A ile birlikte.
+5. **Kalan soru hakkı:** kotanın kalan miktarını ve sıfırlanma zamanını döndüren alan veya uç nokta; frontend şu an yalnızca genel bilgi satırı gösteriyor.
+6. Sonraki aşama (ilk demo için blocker değil): quiz, öğrenci gelişimi ve hoca sınıf özeti verisi. Şu an `frontend/lib/mocks/demo.ts`'deki örnek veriyle çalışıyor; şekli bu dosyadaki tiplerden görülebilir.
+
+Kontrol edilmesi / çıkarılabilecekler (sadece değerlendirme, onaysız silme):
+- `GET /api/v1/auth/me` ve `GET /api/v1/auth/teacher-only` frontend tarafından kullanılmıyor (frontend `GET /api/v1/me` kullanıyor). Smoke testler veya başka araçlar kullanmıyorsa kaldırılabilir ya da yalnızca geliştirme ortamına alınabilir.
+- Tarayıcı `/api`'yi Next.js üzerinden aynı kökenden çağırdığı için CORS gerekmiyor; `CORS_ALLOWED_ORIGINS` doğrudan API erişimi için kalabilir, değiştirmek gerekmez.
+- `docs/` ve `handover.md`'de repo sahibi adı `lolnanil7` yazıyor; doğrusu `lolnani17`.

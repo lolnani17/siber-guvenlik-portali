@@ -1,7 +1,6 @@
-// Client for the tutor HTTP API (docs/contracts/tutor.md). Every call goes to /api on this
-// origin; next.config.ts proxies it to FastAPI, so the browser needs no CORS setup.
-
-export type Course = { id: string; code: string; term: string; title: string };
+// Client for the tutor HTTP API (docs/contracts/tutor.md).
+import { ApiError, request } from "@/lib/api";
+import { formatDay } from "@/lib/courses";
 
 export type Conversation = {
   id: string;
@@ -37,71 +36,52 @@ export type TutorMessage = {
   created_at: string;
 };
 
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    readonly retryAfter: number | null = null,
-    readonly pendingMessageId: string | null = null,
-  ) {
-    super(`${status} ${code}`);
-  }
+export const MODES: { value: TutorMode; label: string; placeholder: string }[] = [
+  { value: "answer_question", label: "Soru sor", placeholder: "Sorunu yaz (örn. Firewall ne işe yarar?)" },
+  { value: "explain_topic", label: "Konu anlat", placeholder: "Hangi konuyu anlatayım? (örn. Phishing)" },
+  {
+    value: "practice_question",
+    label: "Alıştırma",
+    placeholder: "Hangi konuda soru sorayım? Ya da önceki soruya cevabını yaz.",
+  },
+];
+
+export const NOT_FOUND = "Ders kaynaklarında bu konuda bilgi bulamadım.";
+
+/** "[1]" becomes a link the markdown renderer turns into a citation chip. */
+export function linkCitations(text: string): string {
+  return text.replace(/\[(\d{1,2})\]/g, (_, n: string) => `[${n}](#kaynak-${n})`);
 }
 
-const MESSAGES: Record<string, string> = {
-  unauthorized: "Oturumun süresi doldu. Lütfen yeniden giriş yap.",
-  student_role_required: "Tutor’u yalnızca öğrenci hesapları kullanabilir.",
-  resource_not_found: "Bu sohbet bulunamadı ya da artık bu derse erişimin yok.",
-  tutor_rate_limited: "Çok sık soru gönderdin. Biraz bekleyip tekrar dene.",
-  tutor_provider_rate_limited: "Yapay zeka servisi şu an yoğun. Biraz sonra tekrar dene.",
-  tutor_provider_unavailable: "Yapay zeka servisine şu an ulaşılamıyor. Biraz sonra tekrar dene.",
-  provider_unavailable: "Yapay zeka servisine şu an ulaşılamıyor. Biraz sonra tekrar dene.",
-  provider_rate_limited: "Yapay zeka servisi şu an yoğun. Biraz sonra tekrar dene.",
-  tutor_provider_timeout: "Cevap çok uzun sürdü. Soruyu tekrar gönderebilirsin.",
-  provider_timeout: "Cevap çok uzun sürdü. Soruyu tekrar gönderebilirsin.",
-  tutor_provider_error: "Cevap üretilirken bir hata oldu. Soruyu tekrar gönderebilirsin.",
-  provider_error: "Cevap üretilirken bir hata oldu. Soruyu tekrar gönderebilirsin.",
-  validation_error: "Mesaj gönderilemedi. Daha kısa bir mesaj dene.",
-};
-
-export function errorText(code: string | null | undefined): string {
-  return (code && MESSAGES[code]) || "Bir şeyler ters gitti. Biraz sonra tekrar dene.";
+export function sourceLabel(source: SourceReference): string {
+  const where = [source.section, source.page ? `s. ${source.page}` : null].filter(Boolean);
+  return [source.title, ...where].join(", ");
 }
 
-async function request<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1${path}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-      },
-    });
-  } catch {
-    throw new ApiError(0, "network_error");
-  }
-  if (response.status === 202) {
-    const retry = Number(response.headers.get("Retry-After")) || 1;
-    let pendingId: string | null = null;
-    try {
-      pendingId = (await response.json()).assistant_message_id ?? null;
-    } catch {}
-    throw new ApiError(202, "pending", retry, pendingId);
-  }
-  if (!response.ok) {
-    let code = response.status === 401 ? "unauthorized" : "unknown";
-    try {
-      code = (await response.json()).code ?? code;
-    } catch {}
-    const retry = Number(response.headers.get("Retry-After")) || null;
-    throw new ApiError(response.status, code, retry);
-  }
-  return response.json() as Promise<T>;
+/** A turn's user and assistant rows share created_at: order by turn, student first. */
+export function sortMessages(items: TutorMessage[]): TutorMessage[] {
+  const rank = (m: TutorMessage) => (m.role === "user" ? 0 : 1);
+  return items.toSorted((a, b) => a.turn_index - b.turn_index || rank(a) - rank(b));
 }
 
-export async function enrolledCourses(token: string): Promise<Course[]> {
-  return (await request<{ items: Course[] }>(token, "/courses/enrolled")).items;
+/**
+ * Only a lost response (network error) or a retryable 503 may be resent with the same request
+ * ID (contract §3). After a 504/502 the server stored a final failure for that ID.
+ */
+export function canReuseRequestId(error: unknown): boolean {
+  const status = error instanceof ApiError ? error.status : 0;
+  return status === 0 || status === 503;
+}
+
+/** Groups conversations under "Bugün", "Dün" and "Daha önce" by their last activity. */
+export function groupThreads(threads: Conversation[], now = new Date()): [string, Conversation[]][] {
+  const groups = new Map<string, Conversation[]>();
+  for (const thread of threads) {
+    const day = formatDay(thread.last_message_at ?? thread.created_at, now);
+    const label = day.startsWith("Bugün") ? "Bugün" : day.startsWith("Dün") ? "Dün" : "Daha önce";
+    groups.set(label, [...(groups.get(label) ?? []), thread]);
+  }
+  return [...groups.entries()];
 }
 
 export async function conversations(token: string, courseId: string): Promise<Conversation[]> {
@@ -125,11 +105,7 @@ export async function messages(token: string, conversationId: string): Promise<T
     token,
     `/tutor/conversations/${conversationId}/messages?limit=100`,
   );
-  // A turn's user and assistant rows share created_at, and the API breaks that tie by id,
-  // so order by turn with the student's message first.
-  return items.toSorted(
-    (a, b) => a.turn_index - b.turn_index || (a.role === "user" ? -1 : 1) - (b.role === "user" ? -1 : 1),
-  );
+  return sortMessages(items);
 }
 
 const sleep = (seconds: number) => new Promise((r) => setTimeout(r, seconds * 1000));

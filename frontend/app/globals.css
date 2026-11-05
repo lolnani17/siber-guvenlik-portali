@@ -1,37 +1,35 @@
 @import "tailwindcss";
 
-/* System fonts only: the demo machine may be offline. */
+/* Fonts are bundled from npm (fontsource) and served from this origin: works offline and fits CSP font-src 'self'. */
 :root {
-  --background: #f7f7f5;
+  --background: #f5f6f8;
   --surface: #ffffff;
-  --foreground: #1b1d21;
-  --muted: #6b6f76;
-  --border: #e3e3df;
-  --accent: #1f5f8b;
-  --accent-soft: #e6eff6;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #121416;
-    --surface: #1b1e21;
-    --foreground: #e8e9eb;
-    --muted: #9a9ea5;
-    --border: #2c3035;
-    --accent: #7fb6dd;
-    --accent-soft: #1d2d3a;
-  }
+  --soft: #f0f2f5;
+  --foreground: #101828;
+  --ink-2: #344054;
+  --muted: #5b6474;
+  --border: #e3e6eb;
+  --border-strong: #c9ced6;
+  --accent: #8a1c3b;
+  --accent-soft: #f6e6eb;
+  --stage: #161c28;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
+  --color-soft: var(--soft);
   --color-foreground: var(--foreground);
+  --color-ink-2: var(--ink-2);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-stage: var(--stage);
+  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader Variable", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 body {
@@ -40,6 +38,17 @@ body {
   font-family: var(--font-sans);
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Tutor answers are Markdown rendered in the reading face. */
+.answer {
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
 .answer h3 {
   margin: 1rem 0 0.35rem;
   font-weight: 600;
@@ -56,4 +65,22 @@ body {
 .answer ol {
   list-style: decimal;
   padding-left: 1.25rem;
+}
+.answer code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+.answer pre {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  border-radius: 0.625rem;
+  background: var(--soft);
+  padding: 1rem 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

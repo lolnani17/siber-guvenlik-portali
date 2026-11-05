@@ -1,0 +1,14 @@
+import { CourseShell } from "@/components/course-shell";
+
+const TEACHER_TABS = [
+  { path: "", label: "Ders özeti" },
+  { path: "ogrenciler", label: "Öğrenciler" },
+];
+
+export default function TeacherCourseLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <CourseShell base="/hoca" tabs={TEACHER_TABS} aside={<p className="text-sm font-semibold">Öğretmen görünümü</p>}>
+      {children}
+    </CourseShell>
+  );
+}
