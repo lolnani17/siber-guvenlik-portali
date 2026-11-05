@@ -48,6 +48,27 @@ Realm istemcileri ve OIDC sözleşmesi:
 - `portal-api`: FastAPI için bearer-only resource/audience istemcisi. Web istemcisinin access token'ına `portal-api` audience mapper'ı `aud` claim'ini ekler.
 - Realm rolleri: `student`, `teacher`, `admin`.
 
+Yerel PKCE smoke testinde kullanılan `test_student` ve `test_teacher`
+hesaplarını hazırlamak için `.env` dosyasına yalnızca yerel geliştirmede
+kullanılan `DEMO_USER_PASSWORD` değerini ekleyin; `.env.example` yalnızca bir
+yer tutucu içerir. Keycloak hazır olduktan sonra repo kökünden
+`sh infra/keycloak/seed-demo-users.sh` çalıştırın. Seed işlemi yalnızca
+eksik hesapları oluşturur. Var olan hesapların kullanıcı adı, etkinlik durumu,
+profil kimliği veya rollerinden biri beklenen değerlerle uyuşmazsa işlem hata
+verir ve o hesabı değiştirmez. Var olan hesapların parolası hiçbir zaman
+sıfırlanmaz; mevcut roller silinmez veya değiştirilmez. Doğru eşleşen hesaplar
+yalnızca doğrulanır.
+
+Script, mevcut realm'de brute-force koruma ayarlarını günceller ve yalnızca
+adı `portal-api audience` olan, `portal-api` istemcisini hedefleyen mapper'ın
+`access.token.claim=true` ve `id.token.claim=false` değerlerini doğrular veya
+düzeltir. Başka audience mapper'larına dokunmaz. Admin parolası ve demo parolası
+argv/loglara yazılmaz; Admin REST access token yalnızca süreç belleğinde tutulur
+ve kcadm kalıcı token yapılandırması kullanılmaz. Demo parolası sadece yeni
+oluşturulan hesaplara yazılır. Script mevcut hesapların parolasını doğrulamaz;
+bu sebeple mevcut hesapla smoke login gerekiyorsa hesabın bilinen kimlik
+bilgileri ayrıca kullanılmalıdır.
+
 Enrollment API'si için mevcut realm'de ayrı bir `portal-enrollment-reader`
 confidential client oluşturun ve **Service accounts roles** özelliğini açın.
 Client'ın service-account kullanıcısına yalnızca `realm-management > view-users`
