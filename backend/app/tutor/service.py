@@ -1,4 +1,6 @@
 import re
+
+import structlog
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,16 +12,34 @@ from app.core.config import Settings, get_settings
 from app.llm import gateway
 from app.tutor.schemas import Citation, TutorAnswer
 
+logger = structlog.get_logger(__name__)
+
 PROMPT_VERSION = "v3"
 NOT_FOUND_ANSWER = "Ders kaynaklarında bu konuda bilgi bulamadım."
 MAX_HISTORY_MESSAGES = 6
+# Keeps sources + history inside the local fallback's 8K-token window (LLM_CONTEXT_TOKENS);
+# Ollama silently drops the start of an overlong prompt, system rules included.
+MAX_HISTORY_CHARS = 6000
+_HISTORY_TAGS = {"user": "onceki_soru", "assistant": "onceki_cevap"}
+# Cheap signals of instruction-override attempts. Logged for review, never used to block:
+# the prompt's delimiters and rules are the actual defence.
+_INJECTION_HINTS = re.compile(
+    r"(önceki|yukarıdaki|tüm)\s+(talimat|kural|komut)\w*\s+(unut|yok\s*say|görmezden)"
+    r"|ignore\s+(all\s+|the\s+)?(previous|above|prior)\s+(instructions|rules)"
+    r"|system\s*prompt|sistem\s*(prompt|talimat)\w*"
+    r"|(you\s+are\s+now|artık\s+sen)\b"
+    r"|</?\s*(kaynaklar|kaynak|soru|istek_turu)\b",
+    re.IGNORECASE,
+)
 # Short follow-ups ("daha detaylı anlat") carry no topic of their own, so retrieval
 # borrows the previous user question for them.
 FOLLOW_UP_MAX_WORDS = 8
 # Small models also write "[1, 2]" although the prompt asks for "[1][2]".
 _CITATION_MARK = re.compile(r"\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]")
 # Delimiters must not be forgeable from inside the data they wrap.
-_DELIMITER_TAG = re.compile(r"</?\s*(kaynaklar|kaynak|soru|istek_turu)\b[^>]*>", re.IGNORECASE)
+_DELIMITER_TAG = re.compile(
+    r"</?\s*(kaynaklar|kaynak|soru|istek_turu|onceki_soru|onceki_cevap)\b[^>]*>", re.IGNORECASE
+)
 # Server-chosen answer format (tutor_api TutorMode value -> tag the prompt understands).
 MODE_TAGS = {
     "explain_topic": "konu_anlatimi",
@@ -51,13 +71,27 @@ def build_messages(
         f"<soru>\n{_neutralize(question)}\n</soru>"
     )
     messages = [{"role": "system", "content": prompt.text}]
-    for turn in (history or [])[-MAX_HISTORY_MESSAGES:]:
-        if turn.get("role") in {"user", "assistant"}:
-            # Old [n] marks point at an earlier source list and would be misread as current ones.
-            content = _CITATION_MARK.sub("", _neutralize(turn.get("content", "")))
-            messages.append({"role": turn["role"], "content": content})
+    turns: list[dict[str, str]] = []
+    budget = MAX_HISTORY_CHARS
+    for turn in reversed((history or [])[-MAX_HISTORY_MESSAGES:]):
+        role = turn.get("role")
+        if role not in _HISTORY_TAGS:
+            continue
+        # Old [n] marks point at an earlier source list and would be misread as current ones.
+        content = _CITATION_MARK.sub("", _neutralize(turn.get("content", "")))
+        if len(content) > budget:
+            break
+        budget -= len(content)
+        tag = _HISTORY_TAGS[role]
+        # Earlier turns are data too: wrapped so a planted instruction stays fenced off.
+        turns.append({"role": role, "content": f"<{tag}>\n{content}\n</{tag}>"})
+    messages.extend(reversed(turns))
     messages.append({"role": "user", "content": user_content})
     return messages
+
+
+def looks_like_injection(text: str) -> bool:
+    return bool(_INJECTION_HINTS.search(text))
 
 
 def retrieval_query(question: str, history: list[dict[str, str]] | None = None) -> str:
@@ -142,6 +176,8 @@ async def answer_question(
     settings: Settings | None = None,
 ) -> TutorAnswer:
     settings = settings or get_settings()
+    if looks_like_injection(question):
+        logger.warning("prompt_injection_suspected", mode=mode)
     sources = await retrieve_sources(
         session, question, course_id=course_id, history=history, settings=settings
     )

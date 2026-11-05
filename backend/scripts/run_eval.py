@@ -17,6 +17,7 @@ from pathlib import Path
 
 from app.content.service import search
 from app.db.session import SessionFactory, engine
+from app.llm.gateway import LLMError
 from app.tutor.service import answer_question
 
 
@@ -29,6 +30,10 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--pause", type=float, default=0.0,
+        help="seconds to wait between questions (free-tier per-minute limits)",
+    )
     parser.add_argument("--retrieval-only", action="store_true")
     args = parser.parse_args()
     items = [json.loads(line) for line in args.dataset.read_text("utf-8").splitlines() if line.strip()]
@@ -39,10 +44,19 @@ async def main() -> None:
     rows = []
     try:
         async with SessionFactory() as session:
-            for item in items:
+            for index, item in enumerate(items):
+                if index and args.pause:
+                    await asyncio.sleep(args.pause)
                 expected = set(item.get("expected_pages", []))
                 retrieved = await search(session, item["question"])
-                result = await answer_question(session, item["question"])
+                try:
+                    result = await answer_question(session, item["question"])
+                except LLMError:
+                    # One failed provider call (quota, outage) must not lose the whole run;
+                    # it is reported separately and excluded from the answer metrics.
+                    rows.append({"question": item["question"], "answerable": item["answerable"],
+                                 "error": "llm_unavailable"})
+                    continue
                 cited = set().union(*(_pages(c) for c in result.citations)) if result.citations else set()
                 rows.append({
                     "question": item["question"],
@@ -59,8 +73,10 @@ async def main() -> None:
     finally:
         await engine.dispose()
 
-    answerable = [r for r in rows if r["answerable"]]
-    unanswerable = [r for r in rows if not r["answerable"]]
+    failed = [r for r in rows if r.get("error")]
+    rows_ok = [r for r in rows if not r.get("error")]
+    answerable = [r for r in rows_ok if r["answerable"]]
+    unanswerable = [r for r in rows_ok if not r["answerable"]]
 
     def rate(values: list[bool]) -> str:
         return f"{sum(values)}/{len(values)} ({100 * sum(values) / len(values):.0f}%)" if values else "-"
@@ -69,9 +85,10 @@ async def main() -> None:
     print(f"answered with citation  : {rate([r['source_found'] for r in answerable])}")
     print(f"citation on right page  : {rate([r['citation_hit'] for r in answerable])}")
     print(f"correct 'bulamadım'     : {rate([not r['source_found'] for r in unanswerable])}")
-    print(f"total tokens (in/out)   : {sum(r['tokens_in'] or 0 for r in rows)}/"
-          f"{sum(r['tokens_out'] or 0 for r in rows)}")
-    latencies = sorted(r["latency_ms"] for r in rows if r["latency_ms"])
+    print(f"LLM call failed         : {len(failed)}/{len(rows)}")
+    print(f"total tokens (in/out)   : {sum(r['tokens_in'] or 0 for r in rows_ok)}/"
+          f"{sum(r['tokens_out'] or 0 for r in rows_ok)}")
+    latencies = sorted(r["latency_ms"] for r in rows_ok if r["latency_ms"])
     if latencies:
         print(f"LLM latency median/max  : {latencies[len(latencies) // 2]}/{latencies[-1]} ms")
     if args.out:

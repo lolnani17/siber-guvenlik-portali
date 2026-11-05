@@ -31,11 +31,17 @@ class Settings(BaseSettings):
 
     # LLM gateway (Developer A). Model names use LiteLLM's "provider/model" format,
     # e.g. "openai/gpt-4o-mini", "dashscope/qwen-plus", "ollama/qwen2.5:3b".
-    llm_tutor_model: str = "openai/gpt-4o-mini"
+    # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
+    # silently switch provider, embedding space or refusal threshold.
+    llm_tutor_model: str = "gemini/gemini-3.5-flash"
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
-    llm_timeout_seconds: float = 60.0
+    # Per cloud attempt; short enough that a hanging provider leaves time for the fallback.
+    llm_timeout_seconds: float = 20.0
+    # Whole answer across all attempts. Must stay below TUTOR_PROVIDER_TIMEOUT_SECONDS
+    # (default 45 s); demo.sh raises both for the slow local fallback model.
+    llm_total_timeout_seconds: float = 40.0
     llm_max_output_tokens: int = 1200  # room for a structured lesson
     # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
     # Cloud calls get this effort level plus extra token headroom so the lesson is not cut
@@ -44,14 +50,14 @@ class Settings(BaseSettings):
     llm_reasoning_token_headroom: int = 1024
     # Ollama defaults to a small context window that silently truncates the sources.
     llm_context_tokens: int = 8192
-    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_model: str = "ollama/bge-m3"
     embedding_dimensions: int = 1024
     embedding_api_key: SecretStr | None = None
-    embedding_api_base: str | None = None
+    embedding_api_base: str | None = "http://localhost:11434"
 
     # Retrieval
     rag_top_k: int = 6
-    rag_min_similarity: float = 0.3
+    rag_min_similarity: float = 0.33
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",

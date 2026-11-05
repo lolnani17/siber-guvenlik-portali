@@ -4,6 +4,7 @@ Other modules must call ``complete`` / ``embed`` instead of importing a provider
 Switching provider or moving to a local model is a configuration change only.
 """
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -91,6 +92,15 @@ def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
     return attempts
 
 
+def _remaining(deadline: float, task: str, model: str) -> float | None:
+    """Seconds left for the next attempt, or None when the overall budget is spent."""
+    remaining = deadline - time.monotonic()
+    if remaining < 1:
+        logger.warning("llm_deadline_exhausted", task=task, skipped_model=model)
+        return None
+    return remaining
+
+
 async def complete(
     messages: list[dict[str, str]],
     task: str,
@@ -100,9 +110,15 @@ async def complete(
 ) -> Completion:
     settings = settings or get_settings()
     started = time.perf_counter()
+    deadline = time.monotonic() + settings.llm_total_timeout_seconds
     for model, options in _attempts(task, settings):
+        remaining = _remaining(deadline, task, model)
+        if remaining is None:
+            raise LLMError("LLM time budget exhausted.")
+        options["timeout"] = min(options["timeout"], remaining)
         try:
-            response = await litellm.acompletion(model=model, messages=messages, **options)
+            async with asyncio.timeout(options["timeout"]):
+                response = await litellm.acompletion(model=model, messages=messages, **options)
             break
         except Exception as exc:  # provider errors vary; never log message content or keys
             logger.warning("llm_call_failed", task=task, model=model, error=type(exc).__name__)
@@ -136,23 +152,29 @@ async def stream(
     mid-answer raises, since the student has already seen part of it."""
     settings = settings or get_settings()
     started = time.perf_counter()
+    deadline = time.monotonic() + settings.llm_total_timeout_seconds
     for model, options in _attempts(task, settings):
+        remaining = _remaining(deadline, task, model)
+        if remaining is None:
+            raise LLMError("LLM time budget exhausted.")
+        options["timeout"] = min(options["timeout"], remaining)
         parts: list[str] = []
         usage = None
         try:
-            response = await litellm.acompletion(
-                model=model,
-                messages=messages,
-                stream=True,
-                stream_options={"include_usage": True},
-                **options,
-            )
-            async for chunk in response:
-                usage = getattr(chunk, "usage", None) or usage
-                delta = chunk.choices[0].delta.content if chunk.choices else None
-                if delta:
-                    parts.append(delta)
-                    yield delta
+            async with asyncio.timeout(options["timeout"]):
+                response = await litellm.acompletion(
+                    model=model,
+                    messages=messages,
+                    stream=True,
+                    stream_options={"include_usage": True},
+                    **options,
+                )
+                async for chunk in response:
+                    usage = getattr(chunk, "usage", None) or usage
+                    delta = chunk.choices[0].delta.content if chunk.choices else None
+                    if delta:
+                        parts.append(delta)
+                        yield delta
         except Exception as exc:
             logger.warning("llm_stream_failed", task=task, model=model, error=type(exc).__name__)
             if parts:
