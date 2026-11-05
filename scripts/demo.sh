@@ -69,9 +69,17 @@ TEACHER_SUB=$(sub_of hoca)
 step "API and web app"
 [ -d frontend/node_modules ] || (cd frontend && npm ci) >"$LOGS/npm.log" 2>&1
 (cd frontend && npm run build) >"$LOGS/web-build.log" 2>&1
+# Voice (digital twin, generic Turkish voice) only when its local models are installed.
+VOICE_ENV="VOICE_STT_PROVIDER=none VOICE_TTS_PROVIDER=none"
+if [ -f backend/models/piper/tr_TR-dfki-medium.onnx ] && backend/.venv/bin/python -c "import faster_whisper, piper" 2>/dev/null; then
+  VOICE_ENV="VOICE_STT_PROVIDER=faster-whisper VOICE_TTS_PROVIDER=piper"
+  echo "Voice: on (generic Turkish voice, not the professor's)"
+else
+  echo "Voice: off (cd backend && pip install -e '.[voice]', then download the Piper voice; see README)"
+fi
 # RAG answers. The LLM budget (140 s) leaves room for the local fallback model (30-90 s on
 # 8 GB RAM) and stays inside the tutor API's provider timeout (150 s).
-(cd backend && TUTOR_PROVIDER_MODE=rag TUTOR_PROVIDER_TIMEOUT_SECONDS=150 LLM_TOTAL_TIMEOUT_SECONDS=140 \
+(cd backend && env $VOICE_ENV TUTOR_PROVIDER_MODE=rag TUTOR_PROVIDER_TIMEOUT_SECONDS=150 LLM_TOTAL_TIMEOUT_SECONDS=140 \
   exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000) >"$LOGS/api.log" 2>&1 &
 API_PID=$!
 (cd frontend && exec npm run start -- --port 3000) >"$LOGS/web.log" 2>&1 &

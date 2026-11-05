@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "oidc-client-ts";
 import ReactMarkdown from "react-markdown";
 import { userManager } from "@/lib/auth";
+import { type VoiceConfig, voiceConfig } from "@/lib/voice";
+import { ListenButton, MicButton } from "./voice-controls";
 import {
   ApiError,
   type Conversation,
@@ -24,6 +26,8 @@ type ChatItem = TutorMessage & {
   /** Set on turns this tab sent, so a failed one can be retried with the same request ID. */
   retry?: { requestId: string; mode: TutorMode; content: string; conversationId: string };
   localError?: string;
+  /** Server ID of an answer delivered in this tab (its `id` stays the placeholder React key). */
+  serverId?: string;
 };
 
 const MODES: { value: TutorMode; label: string; placeholder: string }[] = [
@@ -67,9 +71,11 @@ function CitationChip({ index, source }: { index: string; source?: SourceReferen
 function AssistantMessage({
   message,
   onRetry,
+  listen,
 }: {
   message: ChatItem;
   onRetry?: () => void;
+  listen?: React.ReactNode;
 }) {
   const sources = message.citations ?? [];
   if (message.status === "pending") {
@@ -132,6 +138,7 @@ function AssistantMessage({
         Yapay zeka tarafından üretildi; yalnızca ders kaynaklarına dayanır. Önemli bilgileri
         kaynağından kontrol et.
       </p>
+      {listen}
     </div>
   );
 }
@@ -148,6 +155,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [showThreads, setShowThreads] = useState(false);
+  const [voice, setVoice] = useState<VoiceConfig | null>(null);
   const userRef = useRef<User | null>(null);
   const busyRef = useRef(false); // state lags a render behind; a double Enter must not send twice
   const bottom = useRef<HTMLDivElement>(null);
@@ -182,6 +190,7 @@ export default function Home() {
   const signedIn = !!user;
   useEffect(() => {
     if (!signedIn) return;
+    voiceConfig(token()).then(setVoice);
     enrolledCourses(token())
       .then((list) => {
         setCourses(list);
@@ -241,7 +250,7 @@ export default function Home() {
           answer.status === "failed"
             ? { ...retry, requestId: answer.retryable ? retry.requestId : crypto.randomUUID() }
             : undefined;
-        patch(placeholderId, { ...answer, id: placeholderId, retry: again });
+        patch(placeholderId, { ...answer, id: placeholderId, serverId: answer.id, retry: again });
       } catch (error) {
         // Only a lost response (network error) or a retryable 503 may be resent with the same
         // ID (contract §3). After a 504/502 the server has stored a final failure for that ID,
@@ -481,6 +490,15 @@ export default function Home() {
                     onRetry={
                       m.retry && !busy ? () => deliver(m.id, m.retry!) : undefined
                     }
+                    listen={
+                      voice?.speech_output && m.status === "completed" && m.content ? (
+                        <ListenButton
+                          messageId={m.serverId ?? m.id}
+                          token={token}
+                          voiceLabel={voice.voice_label ?? "Yapay ses"}
+                        />
+                      ) : null
+                    }
                   />
                 </div>
               ),
@@ -533,6 +551,14 @@ export default function Home() {
                 aria-label="Mesaj"
                 className="max-h-40 min-h-11 flex-1 resize-none rounded-lg border border-border bg-background px-3 py-2.5 outline-none focus:border-accent"
               />
+              {voice?.speech_input && (
+                <MicButton
+                  token={token}
+                  disabled={busy}
+                  onText={(text) => setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))}
+                  onError={setBanner}
+                />
+              )}
               <button
                 type="submit"
                 disabled={busy || !draft.trim()}

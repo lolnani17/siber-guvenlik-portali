@@ -13,3 +13,4 @@ build/
 dist/
 .demo-logs/
 .playwright-mcp/
+backend/models/

@@ -133,6 +133,18 @@ python scripts/run_eval.py evals/rag_eval.jsonl
 
 Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
+### Sesli ikiz (aşama 3a, genel sesle)
+
+Öğrenci sorusunu sesle sorabilir, cevabı dinleyebilir. İki model de yerelde çalışır; öğrencinin sesi dışarı gitmez.
+
+```sh
+cd backend && pip install -e ".[voice]"     # faster-whisper (konuşma → yazı), piper (yazı → konuşma)
+.venv/bin/python -m piper.download_voices tr_TR-dfki-medium --download-dir models/piper
+# .env: VOICE_STT_PROVIDER=faster-whisper  VOICE_TTS_PROVIDER=piper
+```
+
+Whisper `small` modeli ilk kullanımda indirilir (~460 MB). Bu ses **Hoca'nın sesi değildir**; arayüz her cevabın yanında bunu yazar. Hoca'nın yazılı rızası ve kayıtları geldiğinde aynı `TextToSpeech` portuna ses klonu bağlanır (ayrıntı: [docs/decisions.md](docs/decisions.md) K17). `demo.sh` modeller kuruluysa sesi kendiliğinden açar.
+
 ### Sınıf demosu (macOS / Linux)
 
 ```sh
