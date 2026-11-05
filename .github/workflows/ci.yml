@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: portal
+          POSTGRES_PASSWORD: portal_ci_only
+          POSTGRES_DB: portal_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U portal -d portal_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Every DB-backed test (auth, courses, enrollments, tutor_api, content) runs against
+      # this throwaway database; locally these tests skip unless the variable is set.
+      DATABASE_URL: postgresql+asyncpg://portal:portal_ci_only@localhost:5432/portal_test
+      COURSE_TEST_DATABASE_URL: postgresql+asyncpg://portal:portal_ci_only@localhost:5432/portal_test
+      APP_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Migrations up, down and up again
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+      - name: Tests
+        run: python -m pytest -q -p no:warnings -o faulthandler_timeout=60
+      - name: Dependency audit (report only)
+        continue-on-error: true
+        run: |
+          pip install pip-audit
+          pip-audit --skip-editable
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      # hashFiles only works in step conditions; the web app may not exist on every branch.
+      - id: present
+        working-directory: .
+        run: test -f frontend/package-lock.json && echo "yes=true" >> "$GITHUB_OUTPUT" || true
+      - if: steps.present.outputs.yes == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - if: steps.present.outputs.yes == 'true'
+        run: npm ci
+      - if: steps.present.outputs.yes == 'true'
+        run: npm run lint
+      - if: steps.present.outputs.yes == 'true'
+        run: npx tsc --noEmit
+      - if: steps.present.outputs.yes == 'true'
+        run: npm run build
+      - name: Dependency audit (report only)
+        if: steps.present.outputs.yes == 'true'
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
