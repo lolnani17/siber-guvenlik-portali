@@ -41,8 +41,9 @@ class Settings(BaseSettings):
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
-    # Per cloud attempt; short enough that a hanging provider leaves time for the fallback.
-    llm_timeout_seconds: float = 20.0
+    # Per cloud attempt. A timed-out attempt ends the answer: its result is unknown, so no
+    # fallback runs after it. Hence as long as the whole budget.
+    llm_timeout_seconds: float = 40.0
     # Whole answer across all attempts. Must stay below TUTOR_PROVIDER_TIMEOUT_SECONDS
     # (default 45 s); raise both when relying on the slow local fallback model.
     llm_total_timeout_seconds: float = 40.0

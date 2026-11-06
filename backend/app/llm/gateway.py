@@ -5,12 +5,14 @@ Switching provider or moving to a local model is a configuration change only.
 """
 
 import asyncio
+import socket
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
 
+import httpx
 import litellm
 import structlog
 
@@ -31,8 +33,13 @@ class LLMError(RuntimeError):
     pass
 
 
-class LLMTimeout(LLMError):
-    """No answer in time. The provider may still have processed the request."""
+class LLMOutcomeUnknown(LLMError):
+    """The request may have reached the provider, which may have generated an answer we never
+    received. Nothing may send this question to any model again without the student asking."""
+
+
+class LLMTimeout(LLMOutcomeUnknown):
+    """No answer in time; the provider may still have processed the request."""
 
 
 class LLMRateLimited(LLMError):
@@ -80,7 +87,12 @@ OLLAMA_DEFAULT_BASE = "http://localhost:11434"
 def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
     """Primary model first, then fallbacks. A local Ollama fallback gets its own base URL and
     no key, so the tutor keeps working offline or when the provider key is missing."""
-    shared = {"temperature": TASK_TEMPERATURE[task], "max_tokens": settings.llm_max_output_tokens}
+    shared = {
+        "temperature": TASK_TEMPERATURE[task],
+        "max_tokens": settings.llm_max_output_tokens,
+        # The OpenAI SDK otherwise resends on a dropped connection or timeout, unseen by us.
+        "max_retries": 0,
+    }
     attempts = []
     for position, model in enumerate([_model_for(task, settings), *settings.llm_fallback_models]):
         options = dict(shared)
@@ -104,11 +116,35 @@ def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
     return attempts
 
 
+# Evidence that the connection never opened, so no request bytes were sent. Probed against
+# real sockets: LiteLLM keeps these in the exception chain for every provider we use, under
+# provider-specific wrappers whose own type and status (often 500) say nothing about this.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, ConnectionRefusedError, socket.gaierror)
+# The provider answered and refused, so no answer exists anywhere. 500, 502 and 504 are not here:
+# they may come from a proxy, or after the model ran.
+_REFUSED = (
+    litellm.BadRequestError,
+    litellm.AuthenticationError,
+    litellm.PermissionDeniedError,
+    litellm.NotFoundError,
+    litellm.ServiceUnavailableError,
+)
+
+
+def _exception_chain(exc: BaseException) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
 def _classify(exc: Exception) -> LLMError:
-    """Map a provider exception to a typed error without keeping its text, which may echo
-    the prompt or the request."""
-    if isinstance(exc, (TimeoutError, litellm.Timeout)):
-        return LLMTimeout("LLM provider call timed out.")
+    """Map a provider exception to a typed error without keeping its text, which may echo the
+    prompt or the request. Anything not proven to have produced no answer counts as unknown."""
+    if any(isinstance(link, _NOT_SENT) for link in _exception_chain(exc)):
+        return LLMError("LLM provider could not be reached.")
     if isinstance(exc, litellm.RateLimitError):
         headers = getattr(getattr(exc, "response", None), "headers", None) or {}
         try:
@@ -116,7 +152,11 @@ def _classify(exc: Exception) -> LLMError:
             return LLMRateLimited(min(MAX_RETRY_AFTER_SECONDS, max(1, seconds)))
         except (TypeError, ValueError):  # missing, or the HTTP-date form
             return LLMRateLimited()
-    return LLMError("LLM provider call failed.")
+    if isinstance(exc, _REFUSED):
+        return LLMError("LLM provider refused the request.")
+    if isinstance(exc, (TimeoutError, litellm.Timeout)):
+        return LLMTimeout("LLM provider call timed out.")
+    return LLMOutcomeUnknown("LLM provider call ended without a known result.")
 
 
 def _remaining(deadline: float, task: str, model: str) -> float | None:
@@ -142,7 +182,8 @@ async def complete(
     for model, options in _attempts(task, settings):
         remaining = _remaining(deadline, task, model)
         if remaining is None:
-            raise LLMTimeout("LLM time budget exhausted.")
+            # Every earlier attempt failed for certain, and this one was never sent.
+            raise failure
         options["timeout"] = min(options["timeout"], remaining)
         try:
             async with asyncio.timeout(options["timeout"]):
@@ -150,6 +191,8 @@ async def complete(
         except Exception as exc:  # provider errors vary; never log message content or keys
             logger.warning("llm_call_failed", task=task, model=model, error=type(exc).__name__)
             failure = _classify(exc)
+            if isinstance(failure, LLMOutcomeUnknown):
+                raise failure from exc  # a fallback would generate a second answer
             continue
         text = (response.choices[0].message.content or "").strip()
         if text:
@@ -192,7 +235,7 @@ async def stream(
     for model, options in _attempts(task, settings):
         remaining = _remaining(deadline, task, model)
         if remaining is None:
-            raise LLMTimeout("LLM time budget exhausted.")
+            raise failure
         options["timeout"] = min(options["timeout"], remaining)
         parts: list[str] = []
         usage = None
@@ -214,8 +257,10 @@ async def stream(
         except Exception as exc:
             logger.warning("llm_stream_failed", task=task, model=model, error=type(exc).__name__)
             if parts:
-                raise LLMError("LLM stream broke mid-answer.") from exc
+                raise LLMOutcomeUnknown("LLM stream broke mid-answer.") from exc
             failure = _classify(exc)
+            if isinstance(failure, LLMOutcomeUnknown):
+                raise failure from exc
             continue
         result = Completion(
             text="".join(parts).strip(),
@@ -262,7 +307,11 @@ async def embed(texts: list[str], *, settings: Settings | None = None) -> list[l
             logger.warning(
                 "embedding_call_failed", model=settings.embedding_model, error=type(exc).__name__
             )
-            raise _classify(exc) from exc
+            failure = _classify(exc)
+            # Embeddings produce no answer, so repeating one cannot create a second reply.
+            if type(failure) is LLMOutcomeUnknown:
+                raise LLMError("Embedding provider call failed.") from exc
+            raise failure from exc
         for item in sorted(response.data, key=lambda d: d["index"]):
             vector = item["embedding"]
             if len(vector) != settings.embedding_dimensions:
