@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
   canReuseRequestId,
+  errorWithWait,
+  formatWait,
+  retryAllowedAt,
   type Conversation,
   groupThreads,
   linkCitations,
@@ -63,14 +66,22 @@ describe("sortMessages", () => {
 
 describe("canReuseRequestId", () => {
   it.each([
+    // Allowed by contract §3: lost response, unfinished poll, quota, retryable provider 503s.
     [new ApiError(0, "network_error"), true],
-    [new ApiError(503, "tutor_provider_unavailable"), true],
-    [new ApiError(429, "tutor_rate_limited"), true],
     [new ApiError(0, "pending_timeout"), true],
+    [new ApiError(429, "tutor_rate_limited"), true],
+    [new ApiError(503, "tutor_provider_unavailable"), true],
+    [new ApiError(503, "tutor_provider_rate_limited"), true],
+    // Terminal or unknown: never resend the same request ID.
     [new ApiError(504, "tutor_provider_timeout"), false],
     [new ApiError(502, "tutor_provider_error"), false],
     [new ApiError(409, "idempotency_key_reused"), false],
-    [new TypeError("boom"), true],
+    [new ApiError(422, "validation_error"), false],
+    [new ApiError(500, "http_500"), false],
+    [new ApiError(503, "http_503"), false],
+    [new TypeError("boom"), false],
+    [new Error("unexpected"), false],
+    ["string error", false],
   ])("decides for %s", (error, expected) => {
     expect(canReuseRequestId(error)).toBe(expected);
   });
@@ -146,6 +157,30 @@ describe("sendMessage", () => {
     new Response(JSON.stringify(body), { status, headers });
   const page = (assistant: TutorMessage) => json(200, { items: [message(1, "user"), assistant], next_before_id: null });
 
+  it("carries a 429's Retry-After and allows the same request ID after the wait", async () => {
+    // Arrange
+    vi.stubGlobal("fetch", vi.fn(async () => json(429, { code: "tutor_rate_limited" }, { "Retry-After": "42" })));
+    // Act
+    const error = await sendMessage(() => "t", "c", "r", "answer_question", "Soru").catch((e: unknown) => e);
+    // Assert
+    expect(error).toMatchObject({ status: 429, code: "tutor_rate_limited", retryAfter: 42 });
+    expect(canReuseRequestId(error)).toBe(true);
+    expect(retryAllowedAt(error, 0)).toBe(42_000);
+  });
+
+  it("returns a replayed terminal failure (200) without polling", async () => {
+    // Arrange
+    const failed = { ...message(1, "assistant"), status: "failed" as const, retryable: false, error_code: "tutor_provider_timeout" };
+    const fetch = vi.fn(async () => json(200, { assistant_message: failed }));
+    vi.stubGlobal("fetch", fetch);
+    // Act
+    const answer = await sendMessage(() => "t", "c", "r", "answer_question", "Soru");
+    // Assert
+    expect(answer).toMatchObject({ status: "failed", retryable: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+
   it("polls the history after a 202 and returns the finished turn, failed or not", async () => {
     // Arrange
     vi.useFakeTimers();
@@ -179,5 +214,37 @@ describe("sendMessage", () => {
     const error = await result;
     expect(error).toMatchObject({ status: 0, code: "pending_timeout" });
     expect(canReuseRequestId(error)).toBe(true);
+  });
+});
+
+describe("retry wait", () => {
+  const now = 1_000_000;
+
+  it.each([
+    [new ApiError(429, "tutor_rate_limited", 30), now + 30_000],
+    [new ApiError(503, "tutor_provider_rate_limited", 5), now + 5_000],
+    [new ApiError(429, "tutor_rate_limited", null), null],
+    [new ApiError(504, "tutor_provider_timeout", 30), null],
+    [new TypeError("boom"), null],
+  ])("unlocks %s at the Retry-After time", (error, expected) => {
+    expect(retryAllowedAt(error, now)).toBe(expected);
+  });
+
+  it.each([
+    [400, "1 sn"],
+    [45_000, "45 sn"],
+    [61_000, "2 dk"],
+    [3 * 3600_000, "3 sa"],
+  ])("formats %d ms as %s, rounding up", (ms, text) => {
+    expect(formatWait(ms)).toBe(text);
+  });
+
+  it("adds the wait to the message only when the server sent one", () => {
+    expect(errorWithWait("Kullanım sınırına ulaştın.", new ApiError(429, "tutor_rate_limited", 90), now)).toBe(
+      "Kullanım sınırına ulaştın. 2 dk sonra tekrar deneyebilirsin.",
+    );
+    expect(errorWithWait("Kullanım sınırına ulaştın.", new ApiError(429, "tutor_rate_limited"), now)).toBe(
+      "Kullanım sınırına ulaştın.",
+    );
   });
 });
