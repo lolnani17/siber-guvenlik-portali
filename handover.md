@@ -349,3 +349,11 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Ölçüm: son tam ölçüm #13 kodunda (prompt v3, `flash-lite`); bu PR'daki hata eşleme ve kapsam değişikliklerinden sonra 30 soru yeniden koşulmadı. Eski ölçüm sonucu bu kodun ölçümü sayılmamalıdır.
 - Bekleyen: öğrenci içeriğinin Gemini'ye gönderilmesi için kurum/KVKK kararı (ücretsiz katman dahil) gerçek öğrenciden önce gereklidir. Öğretmen PDF yükleme ekranı yok; kaynaklar komut satırından yüklenir.
 - Diğer geliştiricileri etkileyen: B — `.env.example` içindeki `TUTOR_MAX_CONTENT_CHARS=10000`, kod varsayılanı ve sözleşmedeki 4000 ile uyuşmuyor; bu PR'da değiştirilmedi. C — citation `section` şimdilik her zaman `null`; `title` belge adı, `page` gerçek sayfa. Kullanılan sözleşme alanları değişmedi. Gerçek cevapla tarayıcı smoke'u #26 ile birlikte yapılmalı.
+
+### Handoff — 2026-11-06 / Developer A — Ses backend'i (genel sesle)
+- Branch: `feature/voice-backend`, `feature/rag-tutor` (#28) üzerine. #16 yalnız kaynak; `frontend/` değişmedi.
+- Eklenen uçlar: `GET /api/v1/voice/config`, `POST /api/v1/voice/transcribe` (ham `audio/*` gövde), `GET /api/v1/voice/messages/{id}/speech`. Varsayılan `VOICE_*_PROVIDER=none`, yani özellik kapalı gelir ve uçlar 503 döner. Tutor sözleşmesi ve mevcut JSON alanları değişmedi.
+- Değişen B dosyası: `backend/app/tutor_api/service.py` içine yalnız okuma yapan `get_completed_answer` eklendi (sahiplik ve ders kontrolü `get_conversation` üzerinden).
+- Ses Hoca'nın sesi değildir (Piper `tr_TR-dfki-medium`); Hoca'nın yazılı izni olmadan klonlama yok. Modeller yerelde çalışır, öğrenci sesi dışarı gitmez.
+- Migration yok. Yeni isteğe bağlı bağımlılıklar: `.[voice]` (`faster-whisper`, `piper-tts`, `av<19`).
+- Bekleyen: arayüz (#26 yapısına), ses uçlarına kota, gerçek mikrofonla tarayıcı denemesi.

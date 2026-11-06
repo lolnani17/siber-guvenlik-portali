@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     embedding_api_key: SecretStr | None = None
     embedding_api_base: str | None = "http://localhost:11434"
 
+    # Voice (digital twin stage 3a). "none" disables an endpoint; models stay local.
+    voice_stt_provider: str = "none"  # none | faster-whisper
+    voice_tts_provider: str = "none"  # none | piper
+    voice_whisper_model: str = "small"
+    voice_piper_model: str = "models/piper/tr_TR-dfki-medium.onnx"
+    voice_espeak_data_dir: str | None = None  # see app/voice/local.py PiperTTS
+    voice_max_upload_bytes: int = 5_000_000
+    voice_max_seconds: float = 60.0
+
     # Retrieval
     rag_top_k: int = 6
     rag_min_similarity: float = 0.33

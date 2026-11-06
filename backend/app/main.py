@@ -30,6 +30,18 @@ def create_app() -> FastAPI:
         from app.tutor.provider import RagTutorProvider
 
         application.state.tutor_provider = RagTutorProvider(SessionFactory)
+    if settings.voice_stt_provider == "faster-whisper":
+        from app.voice.local import FasterWhisperSTT
+
+        application.state.speech_to_text = FasterWhisperSTT(
+            settings.voice_whisper_model, settings.voice_max_seconds
+        )
+    if settings.voice_tts_provider == "piper":
+        from app.voice.local import PiperTTS
+
+        application.state.text_to_speech = PiperTTS(
+            settings.voice_piper_model, settings.voice_espeak_data_dir
+        )
 
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):
