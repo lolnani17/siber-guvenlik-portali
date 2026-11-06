@@ -1,27 +1,37 @@
 import asyncio
 import os
+import time
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 import pytest
+import jwt
+import pymupdf
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
+from app.content import service as content_service
+from app.content.models import Chunk
 from app.courses.models import Course, Enrollment
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
+from app.llm import gateway
 from app.main import app
+from app.tutor.provider import RagTutorProvider
 from app.tutor_api.models import TutorConversation, TutorMessage
 from app.tutor_api.ports import TutorGenerationResult
 from app.tutor_api.schemas import MessageCreate, TutorMode
 from app.tutor_api.service import send_message
 from app.users.models import User
+from tests.rag_fakes import fake_embed
+from tests.test_auth import oidc_issuer, signing_keys, use_test_oidc  # noqa: F401
 
 TEST_URL = os.getenv("COURSE_TEST_DATABASE_URL")
 if not TEST_URL:
@@ -534,3 +544,179 @@ def test_new_conversations_per_day_are_capped(tutor_scenario):
     assert [r.status_code for r in statuses] == [201, 201, 429]
     assert int(statuses[2].headers["Retry-After"]) > 3600  # the window is a day
     assert statuses[2].json()["code"] == "tutor_rate_limited"
+
+
+def test_signed_tutor_request_retrieves_only_enrolled_course_and_replays_once(
+    tutor_scenario, oidc_issuer, signing_keys, use_test_oidc, monkeypatch, tmp_path
+):
+    """Exercise signed Keycloak-style JWT -> DB access -> course RAG -> cited API."""
+    trusted_key, _, _ = signing_keys
+    other_course_id = uuid4()
+    target_pdf = tmp_path / "target-course.pdf"
+    other_pdf = tmp_path / "other-course.pdf"
+
+    def write_pdf(path: Path, text: str) -> None:
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((72, 72), text)
+            document.save(path)
+
+    write_pdf(target_pdf, "Firewall TARGETCOURSEMARKER filters network traffic using configured rules.")
+    write_pdf(other_pdf, "Firewall OTHERCOURSEMARKER blocks network traffic using separate rules.")
+
+    settings = Settings(
+        _env_file=None,
+        oidc_issuer_url=oidc_issuer,
+        oidc_audience="portal-api",
+        tutor_provider_mode="rag",
+        app_env="test",
+        embedding_model="test/deterministic-hash",
+        embedding_api_base=None,
+        llm_tutor_model="gemini/test-only",
+        llm_fallback_models=[],
+        llm_api_key="test-only-not-a-real-provider-key",
+        llm_timeout_seconds=5,
+        llm_total_timeout_seconds=5,
+        rag_min_similarity=0.0,
+    )
+    monkeypatch.setattr(content_service.gateway, "embed", fake_embed)
+    model_requests = []
+
+    async def fake_completion(*, messages, **_kwargs):
+        model_requests.append(messages)
+        prompt = "\n".join(message["content"] for message in messages)
+        assert "TARGETCOURSEMARKER" in prompt
+        assert "OTHERCOURSEMARKER" not in prompt
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(
+                content="Firewall ağ trafiğini kurallara göre filtreler [1]."
+            ))],
+            usage=SimpleNamespace(prompt_tokens=12, completion_tokens=9),
+        )
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", fake_completion)
+    provider = RagTutorProvider(tutor_scenario.db.sessions, settings)
+
+    async def seed_documents():
+        async with tutor_scenario.db.sessions() as session:
+            session.add(Course(
+                id=other_course_id,
+                code=f"OTHER-{other_course_id.hex[:8]}",
+                term="2026-Fall",
+                title="Unenrolled course",
+                owner_user_id=tutor_scenario.other_id,
+            ))
+            await session.commit()
+            target = await content_service.ingest_pdf(
+                session, target_pdf, title="Target course notes",
+                course_id=tutor_scenario.course_id, settings=settings,
+            )
+            await content_service.ingest_pdf(
+                session, other_pdf, title="Other course notes",
+                course_id=other_course_id, settings=settings,
+            )
+            chunk = await session.scalar(select(Chunk).where(Chunk.document_id == target.id))
+            assert chunk is not None
+            return target.id, chunk.id
+
+    async def cleanup_other_course():
+        async with tutor_scenario.db.sessions() as session, session.begin():
+            await session.execute(delete(Course).where(Course.id == other_course_id))
+
+    try:
+        target_document_id, target_chunk_id = asyncio.run(seed_documents())
+    except Exception:
+        asyncio.run(cleanup_other_course())
+        raise
+    previous_overrides = app.dependency_overrides.copy()
+
+    async def isolated_session():
+        async with tutor_scenario.db.sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = isolated_session
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_provider_dependency()] = lambda: provider
+
+    def signed_token(subject: str, role: str) -> str:
+        now = int(time.time())
+        return jwt.encode(
+            {
+                "iss": oidc_issuer,
+                "sub": subject,
+                "aud": "portal-api",
+                "iat": now,
+                "exp": now + 300,
+                "preferred_username": "integration-student",
+                "realm_access": {"roles": [role]},
+            },
+            trusted_key,
+            algorithm="RS256",
+            headers={"kid": "test-signing-key"},
+        )
+
+    student_headers = {"Authorization": f"Bearer {signed_token(tutor_scenario.identity.sub, 'student')}"}
+    other_headers = {"Authorization": f"Bearer {signed_token(tutor_scenario.other.sub, 'student')}"}
+    teacher_headers = {"Authorization": f"Bearer {signed_token(tutor_scenario.identity.sub, 'teacher')}"}
+    try:
+        with TestClient(app) as client:
+            profile = client.get("/api/v1/me", headers=student_headers)
+            assert profile.status_code == 200
+            assert profile.json()["id"] == str(tutor_scenario.user_id)
+            assert profile.json()["display_name"] == "Tutor student"
+            assert "student" in profile.json()["roles"]
+
+            created = client.post(
+                "/api/v1/tutor/conversations",
+                headers=student_headers,
+                json={"course_id": str(tutor_scenario.course_id)},
+            )
+            assert created.status_code == 201
+            conversation_id = created.json()["id"]
+            message_url = f"/api/v1/tutor/conversations/{conversation_id}/messages"
+            body = {"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Firewall nedir?"}
+            first = client.post(message_url, headers=student_headers, json=body)
+            replay = client.post(message_url, headers=student_headers, json=body)
+            history = client.get(message_url, headers=student_headers)
+
+            assert first.status_code == 201
+            assert replay.status_code == 200
+            assert replay.json()["user_message"]["id"] == first.json()["user_message"]["id"]
+            assert replay.json()["assistant_message"]["id"] == first.json()["assistant_message"]["id"]
+            answer = first.json()["assistant_message"]
+            assert answer["source_found"] is True
+            assert answer["content"] == "Firewall ağ trafiğini kurallara göre filtreler [1]."
+            assert answer["citations"] == [{
+                "document_id": str(target_document_id),
+                "chunk_id": str(target_chunk_id),
+                "title": "Target course notes",
+                "section": None,
+                "page": 1,
+            }]
+            assert len(model_requests) == 1
+            assert history.status_code == 200
+            assert [(item["turn_index"], item["role"]) for item in history.json()["items"]] == [
+                (1, "user"), (1, "assistant")
+            ]
+
+            teacher_denied = client.post(
+                "/api/v1/tutor/conversations",
+                headers=teacher_headers,
+                json={"course_id": str(tutor_scenario.course_id)},
+            )
+            foreign_denied = client.get(
+                f"/api/v1/tutor/conversations/{conversation_id}", headers=other_headers
+            )
+            unenrolled_denied = client.post(
+                "/api/v1/tutor/conversations",
+                headers=other_headers,
+                json={"course_id": str(tutor_scenario.course_id)},
+            )
+            assert teacher_denied.status_code == 403
+            assert foreign_denied.status_code == 404
+            assert unenrolled_denied.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+
+        asyncio.run(cleanup_other_course())
