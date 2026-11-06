@@ -3,13 +3,14 @@ from uuid import uuid4
 
 import pytest
 
-from app.llm.gateway import LLMError, LLMRateLimited, LLMTimeout
+from app.llm.gateway import LLMError, LLMOutcomeUnknown, LLMRateLimited, LLMTimeout
 from app.tutor import provider as provider_module
 from app.tutor.provider import RagTutorProvider
 from app.tutor.schemas import Citation, TutorAnswer
 from app.tutor_api.ports import (
     ContextMessage,
     TutorGenerationRequest,
+    TutorProviderError,
     TutorProviderRateLimited,
     TutorProviderTimeout,
     TutorProviderUnavailable,
@@ -114,6 +115,7 @@ async def test_not_found_has_no_citations(monkeypatch):
     [
         (LLMError("all models failed"), TutorProviderUnavailable),
         (LLMTimeout("too slow"), TutorProviderTimeout),
+        (LLMOutcomeUnknown("connection dropped"), TutorProviderError),
         (LLMRateLimited(12), TutorProviderRateLimited),
     ],
 )

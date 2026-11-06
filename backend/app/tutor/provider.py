@@ -11,11 +11,12 @@ from collections.abc import Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.llm.gateway import LLMError, LLMRateLimited, LLMTimeout
+from app.llm.gateway import LLMError, LLMOutcomeUnknown, LLMRateLimited, LLMTimeout
 from app.tutor import service
 from app.tutor_api.ports import (
     TutorGenerationRequest,
     TutorGenerationResult,
+    TutorProviderError,
     TutorProviderRateLimited,
     TutorProviderTimeout,
     TutorProviderUnavailable,
@@ -54,10 +55,13 @@ class RagTutorProvider:
         except LLMTimeout as exc:
             # The upstream result is unknown, so tutor_api must not dispatch this ID again.
             raise TutorProviderTimeout from exc
+        except LLMOutcomeUnknown as exc:
+            # Same reason. tutor_api stores this as a terminal, non-retryable failure (502).
+            raise TutorProviderError("outcome_unknown") from exc
         except LLMRateLimited as exc:
             raise TutorProviderRateLimited(exc.retry_after) from exc
         except LLMError as exc:
-            # Every configured model (or the embedding model) failed; the student may retry.
+            # Every configured model failed for certain, so nothing was generated; retry is safe.
             raise TutorProviderUnavailable from exc
 
         return TutorGenerationResult(

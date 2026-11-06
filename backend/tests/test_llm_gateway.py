@@ -1,5 +1,8 @@
+import asyncio
 from types import SimpleNamespace
 
+import httpx
+import litellm
 import pytest
 
 from app.core.config import Settings
@@ -24,7 +27,7 @@ async def test_falls_back_to_local_model_without_sending_the_cloud_key(monkeypat
     async def acompletion(model, messages, **options):
         calls.append((model, options))
         if model.startswith("gemini"):
-            raise ConnectionError("offline")
+            raise httpx.ConnectError("offline")
         return _response("yerel cevap [1]")
 
     monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
@@ -86,53 +89,6 @@ def test_empty_reasoning_effort_disables_it():
     assert "reasoning_effort" not in cloud and cloud["max_tokens"] == 1200
 
 
-@pytest.mark.anyio
-async def test_hanging_cloud_model_leaves_time_for_the_fallback(monkeypatch):
-    import asyncio
-
-    settings = Settings(
-        _env_file=None,
-        llm_tutor_model="gemini/gemini-3.5-flash",
-        llm_api_key="cloud-secret",
-        llm_fallback_models=["ollama_chat/gemma3:4b"],
-        llm_timeout_seconds=0.2,
-        llm_total_timeout_seconds=5,
-    )
-
-    async def acompletion(model, messages, **options):
-        if model.startswith("gemini"):
-            await asyncio.sleep(30)  # hangs instead of failing fast
-        return _response("yerel cevap [1]")
-
-    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
-    result = await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
-    assert result.model == "ollama_chat/gemma3:4b"
-
-
-@pytest.mark.anyio
-async def test_overall_deadline_skips_remaining_models(monkeypatch):
-    import asyncio
-
-    settings = Settings(
-        _env_file=None,
-        llm_tutor_model="gemini/gemini-3.5-flash",
-        llm_api_key="cloud-secret",
-        llm_fallback_models=["ollama_chat/gemma3:4b"],
-        llm_timeout_seconds=1.5,
-        llm_total_timeout_seconds=1.5,
-    )
-    calls = []
-
-    async def acompletion(model, messages, **options):
-        calls.append(model)
-        await asyncio.sleep(30)
-
-    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
-    with pytest.raises(gateway.LLMError):
-        await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
-    assert calls == ["gemini/gemini-3.5-flash"]  # no time left to start the local model
-
-
 def _rate_limit(headers=None):
     error = gateway.litellm.RateLimitError("quota", llm_provider="gemini", model="m")
     error.response = SimpleNamespace(headers=headers or {})
@@ -148,7 +104,7 @@ def _rate_limit(headers=None):
         (_rate_limit({"retry-after": "Fri, 06 Nov 2026 10:00:00 GMT"}), gateway.LLMRateLimited,
          gateway.DEFAULT_RETRY_AFTER_SECONDS),
         (_rate_limit(), gateway.LLMRateLimited, gateway.DEFAULT_RETRY_AFTER_SECONDS),
-        (ConnectionError("secret prompt text"), gateway.LLMError, None),
+        (httpx.ConnectError("secret prompt text"), gateway.LLMError, None),
     ],
 )
 def test_provider_exceptions_become_typed_errors_without_their_text(exc, expected, retry_after):
@@ -169,7 +125,7 @@ async def test_the_last_models_failure_decides_the_error(monkeypatch):
     )
 
     async def acompletion(model, **_kwargs):
-        raise ConnectionError if model == "gemini/a" else _rate_limit()
+        raise httpx.ConnectError("offline") if model == "gemini/a" else _rate_limit()
 
     monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
     with pytest.raises(gateway.LLMRateLimited):
@@ -200,6 +156,296 @@ async def test_empty_answer_tries_the_next_model_then_fails(monkeypatch):
 
 @pytest.mark.anyio
 async def test_no_usable_model_is_an_error_not_a_crash():
-    settings = Settings(_env_file=None, llm_tutor_model="gemini/a", llm_api_key=None)
+    settings = Settings(
+        _env_file=None, llm_tutor_model="gemini/a", llm_api_key=None, llm_fallback_models=[]
+    )
     with pytest.raises(gateway.LLMError):
         await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+
+
+def _chained(outer: Exception, *inner: Exception) -> Exception:
+    """Build the wrapper chain LiteLLM produces, innermost cause last."""
+    current = outer
+    for cause in inner:
+        current.__cause__ = cause
+        current = cause
+    return outer
+
+
+def _litellm_error(cls, status=None):
+    return cls("boom", llm_provider="gemini", model="m")
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        httpx.ConnectError("refused"),
+        httpx.ConnectTimeout("no route"),
+        ConnectionRefusedError(),
+        _chained(_litellm_error(litellm.APIConnectionError), httpx.ConnectError("refused")),
+        # The OpenAI path reports a connection that never opened as a 500.
+        _chained(_litellm_error(litellm.InternalServerError), httpx.ConnectError("refused")),
+        _chained(_litellm_error(litellm.Timeout), httpx.ConnectTimeout("no route")),
+        _litellm_error(litellm.AuthenticationError),
+        _litellm_error(litellm.NotFoundError),
+    ],
+)
+def test_failures_known_to_have_produced_no_answer(exc):
+    assert type(gateway._classify(exc)) is gateway.LLMError
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (ConnectionError("reset"), gateway.LLMOutcomeUnknown),
+        (ConnectionResetError(), gateway.LLMOutcomeUnknown),
+        (httpx.ReadError("dropped"), gateway.LLMOutcomeUnknown),
+        (httpx.RemoteProtocolError("dropped"), gateway.LLMOutcomeUnknown),
+        (_chained(_litellm_error(litellm.APIConnectionError), httpx.ReadError("dropped")),
+         gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.InternalServerError), gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.BadGatewayError), gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.ServiceUnavailableError), gateway.LLMOutcomeUnknown),
+        (ValueError("a type nobody planned for"), gateway.LLMOutcomeUnknown),
+        (TimeoutError(), gateway.LLMTimeout),
+        (_chained(_litellm_error(litellm.Timeout), httpx.ReadTimeout("slow")), gateway.LLMTimeout),
+    ],
+)
+def test_failures_that_may_have_produced_an_answer(exc, expected):
+    assert type(gateway._classify(exc)) is expected
+
+
+def _two_cloud_models(**overrides):
+    return Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/a",
+        llm_api_key="key",
+        llm_fallback_models=["gemini/b"],
+        **overrides,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (httpx.ReadError("dropped after sending"), gateway.LLMOutcomeUnknown),
+        (ConnectionError("reset"), gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.ServiceUnavailableError), gateway.LLMOutcomeUnknown),
+        (TimeoutError(), gateway.LLMTimeout),
+    ],
+)
+async def test_unknown_result_stops_retries_and_fallback(monkeypatch, raised, expected):
+    calls = []
+
+    async def acompletion(model, **_kwargs):
+        calls.append(model)
+        raise raised
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    with pytest.raises(expected):
+        await gateway.complete(
+            [{"role": "user", "content": "x"}], "tutor", settings=_two_cloud_models()
+        )
+    assert calls == ["gemini/a"]
+
+
+@pytest.mark.anyio
+async def test_hanging_model_stops_at_our_own_deadline_without_a_fallback(monkeypatch):
+    calls = []
+
+    async def acompletion(model, **_kwargs):
+        calls.append(model)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    with pytest.raises(gateway.LLMTimeout):
+        await gateway.complete(
+            [{"role": "user", "content": "x"}],
+            "tutor",
+            settings=_two_cloud_models(llm_timeout_seconds=0.1),
+        )
+    assert calls == ["gemini/a"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "raised",
+    [httpx.ConnectError("refused"), _rate_limit()],
+)
+async def test_certain_failure_still_falls_back_to_the_next_model(monkeypatch, raised):
+    calls = []
+
+    async def acompletion(model, **_kwargs):
+        calls.append(model)
+        if model == "gemini/a":
+            raise raised
+        return _response("cevap [1]")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    result = await gateway.complete(
+        [{"role": "user", "content": "x"}], "tutor", settings=_two_cloud_models()
+    )
+    assert calls == ["gemini/a", "gemini/b"] and result.model == "gemini/b"
+
+
+@pytest.mark.anyio
+async def test_spent_budget_after_certain_failures_stays_retryable(monkeypatch):
+    calls = []
+
+    async def acompletion(model, **_kwargs):
+        calls.append(model)
+        await asyncio.sleep(1.1)
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    with pytest.raises(gateway.LLMError) as caught:
+        await gateway.complete(
+            [{"role": "user", "content": "x"}],
+            "tutor",
+            settings=_two_cloud_models(llm_total_timeout_seconds=1.5),
+        )
+    assert calls == ["gemini/a"] and type(caught.value) is gateway.LLMError
+
+
+@pytest.mark.anyio
+async def test_stream_broken_before_the_first_token_stops_on_unknown_result(monkeypatch):
+    calls = []
+
+    async def acompletion(model, **_kwargs):
+        calls.append(model)
+        raise httpx.ReadError("dropped")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    with pytest.raises(gateway.LLMOutcomeUnknown):
+        async for _ in gateway.stream(
+            [{"role": "user", "content": "x"}], "tutor", settings=_two_cloud_models()
+        ):
+            pass
+    assert calls == ["gemini/a"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (httpx.ReadError("dropped"), gateway.LLMError),
+        (TimeoutError(), gateway.LLMTimeout),
+        (_rate_limit(), gateway.LLMRateLimited),
+    ],
+)
+async def test_embedding_failures(monkeypatch, raised, expected):
+    async def aembedding(**_kwargs):
+        raise raised
+
+    monkeypatch.setattr(gateway.litellm, "aembedding", aembedding)
+    with pytest.raises(gateway.LLMError) as caught:
+        await gateway.embed(["x"], settings=Settings(_env_file=None))
+    assert type(caught.value) is expected
+
+
+class _Provider:
+    """A real socket that reads the whole request, counts it and drops the connection."""
+
+    def __init__(self, response_status: int | None = None):
+        self.requests = 0
+        self.response_status = response_status
+
+    async def _handle(self, reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = next(
+            (
+                int(line.split(b":")[1])
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"content-length:")
+            ),
+            0,
+        )
+        await reader.readexactly(length)
+        self.requests += 1
+        if self.response_status is not None:
+            body = b'{"error":{"message":"temporarily unavailable"}}'
+            writer.write(
+                f"HTTP/1.1 {self.response_status} Service Unavailable\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                "Connection: close\r\n\r\n".encode()
+                + body
+            )
+            await writer.drain()
+        writer.close()
+
+    async def __aenter__(self):
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        return f"http://127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+
+    async def __aexit__(self, *_exc):
+        self._server.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "models",
+    # openai/ matters most: its SDK resends on a dropped connection unless told not to.
+    [("openai/a", "openai/b"), ("gemini/a", "gemini/b")],
+)
+async def test_connection_dropped_after_the_provider_got_the_request_is_not_resent(models):
+    provider = _Provider()
+    async with provider as base:
+        settings = Settings(
+            _env_file=None,
+            llm_tutor_model=models[0],
+            llm_fallback_models=[models[1]],
+            llm_api_key="fake",
+            llm_api_base=base,
+            llm_reasoning_effort=None,
+        )
+        with pytest.raises(gateway.LLMOutcomeUnknown):
+            await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert provider.requests == 1
+
+
+@pytest.mark.anyio
+async def test_gemini_503_is_not_retried_by_litellm_or_fallen_back():
+    provider = _Provider(response_status=503)
+    async with provider as base:
+        settings = Settings(
+            _env_file=None,
+            llm_tutor_model="gemini/a",
+            llm_fallback_models=["gemini/b"],
+            llm_api_key="fake",
+            llm_api_base=base,
+            llm_reasoning_effort=None,
+        )
+        with pytest.raises(gateway.LLMOutcomeUnknown):
+            await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert provider.requests == 1
+
+
+@pytest.mark.anyio
+async def test_refused_connection_never_reached_a_provider_and_falls_back(monkeypatch):
+    # Bind a port and release it, so nothing listens there.
+    server = await asyncio.start_server(lambda *_: None, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    server.close()
+    await server.wait_closed()
+
+    real = gateway.litellm.acompletion
+    calls = []
+
+    async def spy(model, **kwargs):
+        calls.append(model)
+        return await real(model=model, **kwargs)
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", spy)
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="openai/a",
+        llm_fallback_models=["openai/b"],
+        llm_api_key="fake",
+        llm_api_base=f"http://127.0.0.1:{port}",
+        llm_reasoning_effort=None,
+    )
+    with pytest.raises(gateway.LLMError) as caught:
+        await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert type(caught.value) is gateway.LLMError
+    assert calls == ["openai/a", "openai/b"]
