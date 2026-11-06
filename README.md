@@ -6,6 +6,7 @@ FastAPI tabanlı modüler monolit prototipidir. Yerel altyapıda portal API'si i
 
 - Python 3.12
 - Docker Desktop (Docker Compose v2)
+- Ollama (arama embedding'leri `bge-m3`, internetsiz yedek cevap modeli `gemma3:4b`)
 
 ## Windows PowerShell ile çalıştırma
 
@@ -148,3 +149,50 @@ python -m pytest
 Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker compose --env-file .env -f infra/docker-compose.yml down` kullanın. PostgreSQL volume'unu silmeyin.
 
 `.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
+
+### RAG tutor (Developer A)
+
+`.env` içinde LLM sağlayıcısını seçin. Sağlayıcı yalnızca yapılandırmayla değişir, kod değişmez. Varsayılan: cevaplar Gemini'den, arama embedding'leri yerel `bge-m3`'ten; anahtar yoksa veya internet kesilirse cevaplar otomatik olarak yerel `gemma3:4b`'ye düşer (`LLM_FALLBACK_MODELS`).
+
+| Sağlayıcı | `LLM_TUTOR_MODEL` | Not |
+| --- | --- | --- |
+| Gemini (varsayılan) | `gemini/gemini-3.5-flash` | Ücretsiz anahtar: https://aistudio.google.com/apikey → `LLM_API_KEY` |
+| OpenAI | `openai/gpt-4o-mini` | `LLM_API_KEY` |
+| Qwen (DashScope) | `dashscope/qwen-plus` | `LLM_API_KEY` |
+| Yalnız yerel | `ollama_chat/gemma3:4b` | Anahtarsız; 8 GB RAM'de cevap 30–90 sn |
+
+Embedding: `EMBEDDING_MODEL=ollama/bge-m3`, `EMBEDDING_API_BASE=http://localhost:11434` (`ollama pull bge-m3`). Ollama: `brew install ollama && brew services start ollama`.
+
+`EMBEDDING_DIMENSIONS` 1024 kalmalıdır (`chunks.embedding` kolonu). Embedding modeli değişirse kaynakları yeniden ingest edin.
+
+```powershell
+Set-Location backend
+alembic upgrade head
+python scripts/ingest_pdf.py C:\yol\kitap.pdf --title "Kitap adı" --course-id <ders-uuid>
+python scripts/ask.py "SQL injection nedir?" --course-id <ders-uuid> --show-sources
+python scripts/run_eval.py evals/nist_tr.jsonl --course-id <ders-uuid>   # kendi setiniz için: evals/rag_eval.example.jsonl biçimi
+```
+
+Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
+
+Kurulum doğrulama:
+
+```powershell
+docker compose --env-file .env -f infra/docker-compose.yml ps
+docker compose --env-file .env -f infra/docker-compose.yml logs --tail=100 keycloak-db-setup keycloak
+Invoke-WebRequest http://localhost:8080/realms/siber-portal/.well-known/openid-configuration
+```
+
+Son komut başarılıysa realm'in OIDC discovery belgesi JSON olarak döner. İlk açılışta Keycloak'ın hazır olması bir dakika sürebilir.
+
+Testleri backend klasöründen çalıştırın:
+
+```powershell
+python -m pytest
+```
+
+Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker compose --env-file .env -f infra/docker-compose.yml down` kullanın. PostgreSQL volume'unu silmeyin.
+
+`.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
+
+Arama kapsamı kapalıdır: bir ders yalnız kendi belgelerini görür; `--course-id` verilmezse yalnız derse bağlı olmayan belgelerde aranır, öğrenciler bu belgelere hiç ulaşamaz.
