@@ -338,6 +338,18 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Testler ve sonuç: OpenAPI regression testleri `2 passed`; tam backend paketi izole PostgreSQL 16 veritabanında `91 passed, 0 failed, 0 skipped`. Yalnız bu test için oluşturulan veritabanına Alembic `0001`–`0004` uygulandı. Test veritabanı temizlendi; geliştirme DB'si ve Docker volume'ları korunup kontrol edildi.
 - Bekleyen: PR öncesi son diff/secrets incelemesi. Geliştirme DB'si ve Docker volume'ları korunmalı.
 
+### Handoff — 2026-11-06 / Developer A — RAG sağlayıcısı (temiz PR)
+- Branch: `feature/rag-tutor`, `origin/main` `8ac7e8a` tabanlı. PR #9 ve #13 yalnız kaynak olarak kullanıldı, merge edilmedi.
+- Tamamlanan: PDF ingest, hibrit arama (pgvector + tam metin), LLM geçidi (Gemini → flash-lite → yerel Ollama), `RagTutorProvider` (`TUTOR_PROVIDER_MODE=rag`), prompt v3, 30 soruluk ölçüm seti ve betikleri.
+- #9/#13'e göre yeni: arama kapsamı kapalı (`course_id=None` tüm dersler demek değil); zaman aşımı/kota/erişilemezlik ayrı tipli hatalara gidiyor; DB oturumu LLM çağrısından önce kapanıyor; boş model cevabı "bulamadım" sayılmıyor; boş veya 300 karakterden uzun belge başlığı reddediliyor.
+- Eklenen: `backend/app/content/`, `backend/app/llm/`, `backend/app/tutor/`, `backend/evals/`, `backend/scripts/{ask,ingest_pdf,run_eval}.py`, `docs/decisions.md`, RAG testleri. Değişen: `backend/app/core/config.py`, `backend/app/main.py` (yalnız `rag` modunda sağlayıcıyı kurar), `backend/migrations/env.py`, `backend/pyproject.toml`, `.env.example`, `README.md`.
+- Değişmeyen: `backend/app/tutor_api/`, `docs/contracts/tutor.md`, Keycloak, `frontend/`. API endpoint değişikliği yok.
+- Migration: `0005_content` (`0004_tutor_conversations` sonrası): `documents`, `chunks`. İzole `portal_test_rag` DB'sinde upgrade → downgrade base → upgrade ve `alembic check` temiz.
+- Testler: izole PostgreSQL + pgvector üzerinde `144 passed, 0 failed, 0 skipped`. Gerçek sağlayıcı smoke'u (`gemini/gemini-3.5-flash`, `ollama/bge-m3`, NIST SP 800-12r1): HTTP API üzerinden kaynaklı cevap, takip sorusu, konu anlatımı, kaynak dışı soruda `source_found=false`, PDF'i olmayan dersin öğrencisinde `source_found=false`. Bu smoke'ta auth bağımlılığı test içinde değiştirildi; gerçek giriş aşağıdaki ortak demoda denendi.
+- Ölçüm: 30 soruluk `evals/nist_tr.jsonl` bu dalın koduyla: doğru parça ilk 6'da 20/20, doğru sayfa 20/20, kaynak dışında "bulamadım" 10/10, başarısız çağrı 0/30, ortanca LLM süresi 3,0 sn, en uzun 21,2 sn. 28 soru LLM'e gitti: 14'ü `flash`, 14'ü `flash-lite` ile cevaplandı (`flash` ücretsiz kotası ölçüm sırasında doldu; bir kez 503, bir kez zaman aşımı yedeğe düştü). 2 soru benzerlik eşiğinde LLM'e gitmeden elendi. Set NIST SP 800-12r1 üzerindedir, Hoca'nın materyaliyle ölçüm değildir.
+- Ortak demo smoke (#26 + bu dal, yerel birleşim, izole DB): gerçek Keycloak PKCE girişi → kayıtlı ders → gerçek Gemini cevabı → sayfa numaralı kaynak kartları; yenilemede oturum ve sohbet korunuyor; kaynak dışı soruda "bulamadım" ve "eşleşen bölüm bulunamadı" notu. Öğrenci kaydı SQL ile yapıldı, öğretmen ekranı bu turda denenmedi.
+- Bekleyen: öğrenci içeriğinin Gemini'ye gönderilmesi için kurum/KVKK kararı (ücretsiz katman dahil) gerçek öğrenciden önce gereklidir. Öğretmen PDF yükleme ekranı yok; kaynaklar komut satırından yüklenir.
+- Diğer geliştiricileri etkileyen: C — citation `section` şimdilik her zaman `null`; `title` belge adı, `page` gerçek sayfa. Kullanılan sözleşme alanları değişmedi.
 ### Handoff — 2026-11-06 / Developer B — Tutor mesaj sınırı tutarlılığı
 - Branch: `codex/tutor-max-content-limit-4000`, `origin/main` (`8ac7e8a`) tabanlı; commit/push yapılmadı.
 - Tamamlanan: `.env.example` içindeki `TUTOR_MAX_CONTENT_CHARS` örneği 10.000'den 4.000'e hizalandı. Kod varsayılanı ve `docs/contracts/tutor.md` değişmedi; endpoint, provider, migration veya çalışma zamanı kodu değişikliği yok.
@@ -390,3 +402,23 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Branch: `test/tutor-api-edges`, güncel `main` tabanlı. Yalnız test: `backend/tests/test_tutor_api_edges.py`. Uygulama kodu, API, sözleşme ve migration değişmedi; hata bulunmadı.
 - Kapsanan: geçersiz sağlayıcı sonucu (502), beklenmeyen istisnada bilgi sızmaması, süresi dolan üretim (`generation_outcome_unknown`, yeni üretim yok), 4000 karakter sınırı, boş mesaj, başlık sınırı, başka sohbetin `client_request_id`'si (409), yabancı ve olmayan kaynakta aynı 404, kaydı silinen öğrenci, sayfalama sınırları, yabancı imleç, saklanan atıflar.
 - Gözlem (B için, karar gerekmiyor): erişilemeyen `course_id` ile liste 404 değil, 200 ve boş liste dönüyor. Hiçbir şey sızmıyor; test bu davranışı sabitledi.
+### Handoff — 2026-11-06 / Developer A — #28 inceleme düzeltmesi: belirsiz upstream sonucu
+- Sorun: bağlantı kopması gibi sonucu belirsiz hatalar yeniden denenebilir sayılıyor ve yedek modele geçiliyordu; ayrıca `openai/` modellerinde SDK isteği sessizce 3 kez gönderiyordu (gerçek soketle ölçüldü).
+- Değişen: `backend/app/llm/gateway.py`, `backend/app/tutor/provider.py`, `backend/app/core/config.py` (`llm_timeout_seconds` 20 → 40), `.env.example`, `docs/decisions.md` (K17), testler. `tutor_api`, sözleşme, migration ve frontend değişmedi.
+- Davranış: zaman aşımı 504, bağlantı kopması ve 500/502/504 502 `tutor_provider_error`; ikisi de `retryable=false`, aynı ID 200 ile aynı başarısızlığı döndürür, ikinci üretim olmaz. Bağlantı hiç açılmadıysa, sağlayıcı reddettiyse (4xx, 503) veya kota dolduysa yedeğe geçilir ve yeniden deneme güvenli kalır.
+- C için: frontend değişikliği gerekmiyor; #26 `tutor_provider_error` ve `tutor_provider_timeout` kodlarını zaten terminal sayıyor.
+- Etki: birincil model yanıt vermezse artık yedek modele geçilmez, öğrenci hata görür ve soruyu kendisi yeniden gönderir.
+- Test yalıtımı: LiteLLM import edilirken `.env`'i süreç ortamına yüklediği için `Settings(_env_file=None)` kullanan bir test yerelde gerçek Ollama'yı çağırabiliyordu; `tests/conftest.py` artık `LITELLM_MODE=PRODUCTION` ayarlıyor.
+- Testler: izole PostgreSQL + pgvector üzerinde `185 passed, 0 failed, 0 skipped` (iki kez). Migration upgrade → downgrade base → upgrade ve `alembic check` temiz. Gerçek sağlayıcı smoke'u geçti. 30 soruluk ölçüm bu düzeltmeden sonra yeniden koşulmadı.
+
+### Handoff — 2026-11-06 / Developer B — PR #28 belirsiz 503 terminal davranışı
+- PR #28 `feature/rag-tutor` üzerinde `litellm.ServiceUnavailableError` artık güvenli ret sayılmıyor; `LLMOutcomeUnknown` olarak terminal kalıyor. Yedek modele geçiş ve aynı `client_request_id` ile yeniden üretim engelleniyor.
+- Tutor API sonucu mevcut sözleşmeyi koruyor: `502 tutor_provider_error`, kayıtlı `retryable=false`; aynı ID tekrarında `200` terminal replay. Endpoint/schema/migration veya frontend değişikliği yok; #26 bu kodu zaten terminal ele alıyor.
+- Testler: yerel sahte Gemini HTTP 503’ünde upstream istek sayısı 1; API’de aynı-ID terminal replay; bağlantı kopması/timeout tek çağrı; güvenli ConnectError/429 fallback testleri korundu. İzole tmpfs PostgreSQL üzerinde migration upgrade → downgrade base → upgrade + `alembic check`; tam backend paketi `187 passed, 0 failed, 0 skipped`.
+- CI bu commit push edildiğinde yeniden tetiklenecek; gerçek Gemini anahtarı kullanılmadı. Frontend lint/typecheck/test/build bu değişiklikte değişmedi ve push sonrası GitHub CI ile doğrulanacak.
+
+### Handoff — 2026-11-06 / Developer B — PR #30 current-main sync and validation
+- PR #30 `test/tutor-api-edges` güncel `origin/main` (`23feae3`, PR #28 dahil) üzerine normal merge ile senkronize edildi. Tek çakışma `handover.md` sonundaki eşzamanlı kayıt eklemeleriydi; PR #30'un Developer A kaydı ile main'deki Developer A/B #28 kayıtları birlikte korundu.
+- Üretim kodu, HTTP sözleşmesi ve migration değiştirilmedi. PR farkı yalnız `backend/tests/test_tutor_api_edges.py` ve bu handover kaydıdır.
+- Doğrulama: PR #30 odak testleri 21/21; tam backend paketi 208 geçti, 0 başarısız, 0 atlandı. İzole geçici PostgreSQL/pgvector veritabanında migration upgrade → downgrade base → upgrade ve `alembic check` temiz. `git diff --check` temiz. Frontend bu PR'da değişmedi; frontend CI mevcut PR akışında yeşildi ve senkronizasyon sonrası yeniden tetiklenecek.
+- Bekleyen: senkronize branch'i normal push etmek ve yeni head için GitHub CI sonuçlarını doğrulamak; PR merge edilmedi.
