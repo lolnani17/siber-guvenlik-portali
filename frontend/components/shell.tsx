@@ -108,6 +108,16 @@ export function PageHeader({
 }
 
 /** Marks screens whose data is not backed by an API yet (handover: mock data must be visible as such). */
+/** Marks a screen whose data comes from lib/mocks/demo.ts, never from the API. */
+export function DemoNotice() {
+  return (
+    <p className="flex items-center gap-2 text-[13px] text-muted">
+      <Icon name="info" size={16} />
+      Örnek veri: henüz backend’e bağlı değil
+    </p>
+  );
+}
+
 export function Notice({ children, icon = "info" }: { children: React.ReactNode; icon?: "info" | "alert" | "wifiOff" }) {
   return (
     <div role="status" className="flex gap-3 rounded-[10px] bg-soft px-4 py-3 text-sm text-ink-2">
