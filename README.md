@@ -196,3 +196,11 @@ Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker com
 `.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
 
 Arama kapsamı kapalıdır: bir ders yalnız kendi belgelerini görür; `--course-id` verilmezse yalnız derse bağlı olmayan belgelerde aranır, öğrenciler bu belgelere hiç ulaşamaz.
+
+### Sınıf demosu (macOS / Linux)
+
+```sh
+sh scripts/demo.sh
+```
+
+Betik veritabanı ve Keycloak'ı açar, modelleri kontrol eder, migration'ları çalıştırır, `test_student` ve `test_teacher` hesaplarını ve demo dersini hazırlar, API (`:8000`) ve web uygulamasını (`:3000`) başlatır. Derse bağlı olmayan kaynaklar demo dersine taşınır. Kontrol listesi: [docs/demo.md](docs/demo.md).

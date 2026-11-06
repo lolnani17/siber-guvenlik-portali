@@ -422,3 +422,8 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Üretim kodu, HTTP sözleşmesi ve migration değiştirilmedi. PR farkı yalnız `backend/tests/test_tutor_api_edges.py` ve bu handover kaydıdır.
 - Doğrulama: PR #30 odak testleri 21/21; tam backend paketi 208 geçti, 0 başarısız, 0 atlandı. İzole geçici PostgreSQL/pgvector veritabanında migration upgrade → downgrade base → upgrade ve `alembic check` temiz. `git diff --check` temiz. Frontend bu PR'da değişmedi; frontend CI mevcut PR akışında yeşildi ve senkronizasyon sonrası yeniden tetiklenecek.
 - Bekleyen: senkronize branch'i normal push etmek ve yeni head için GitHub CI sonuçlarını doğrulamak; PR merge edilmedi.
+
+### Handoff — 2026-11-06 / Developer A — Sınıf demosu kurulumu
+- Branch: `feature/demo-setup`, güncel `main` tabanlı. Eklenen: `scripts/demo.sh`, `backend/scripts/seed_demo_course.py`, `docs/demo.md`, `backend/tests/test_seed_demo_course.py`. API, sözleşme ve migration değişmedi.
+- Profil, ders ve kayıt servisler üzerinden yazılır; demo hesapları `test_student` ve `test_teacher`.
+- Hesap kimliği Keycloak'tan okunur; admin parolası argv'ye geçmez, konteynerin kendi ortamından alınır.
