@@ -7,6 +7,9 @@ import { ApiError, describeError, errorText } from "@/lib/api";
 import { formatDay } from "@/lib/courses";
 import {
   canReuseRequestId,
+  errorWithWait,
+  formatWait,
+  retryAllowedAt,
   type Conversation,
   conversations as listConversations,
   createConversation,
@@ -35,6 +38,8 @@ type ChatItem = TutorMessage & {
   localErrorCode?: string;
   /** Server ID of an answer delivered in this tab (its `id` stays the placeholder React key). */
   serverId?: string;
+  /** Epoch ms from the server's Retry-After; the retry stays disabled until then. */
+  retryAt?: number;
 };
 
 const SUGGESTIONS: { mode: TutorMode; text: string }[] = [
@@ -43,6 +48,9 @@ const SUGGESTIONS: { mode: TutorMode; text: string }[] = [
   { mode: "practice_question", text: "Erişim kontrolü" },
 ];
 
+// A 429 is rejected before anything is stored; a lost response or unfinished poll is unknown.
+const NOT_STORED = new Set(["tutor_rate_limited", "network_error", "pending_timeout"]);
+
 const modeLabel = (mode: TutorMode | null) => MODES.find((m) => m.value === mode)?.label;
 
 function CitationChip({ index, source }: { index: string; source?: SourceReference }) {
@@ -50,6 +58,25 @@ function CitationChip({ index, source }: { index: string; source?: SourceReferen
     <span title={source ? sourceLabel(source) : `Kaynak ${index}`} className="font-sans text-[0.95em] text-accent">
       [{index}]
     </span>
+  );
+}
+
+function RetryButton({ onRetry, retryAt }: { onRetry?: () => void; retryAt?: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  const waiting = retryAt !== undefined && retryAt > now;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+  if (!onRetry) return null;
+  return (
+    <div className="mt-2">
+      <button onClick={onRetry} disabled={waiting} className={`${textLink} disabled:cursor-not-allowed disabled:text-muted disabled:no-underline`}>
+        Tekrar dene
+      </button>
+      {waiting && <p className="mt-0.5 text-[13px] text-muted">{formatWait(retryAt - now)} sonra tekrar deneyebilirsin.</p>}
+    </div>
   );
 }
 
@@ -81,15 +108,13 @@ function AssistantMessage({
         <Icon name={icon} size={18} className="mt-0.5 shrink-0 text-accent" />
         <div>
           <p className="text-[15px] font-medium">{message.localError ?? errorText(message.error_code)}</p>
-          <p className="mt-1 text-[13px] text-muted">Sorun sohbet geçmişinde duruyor.</p>
+          {!NOT_STORED.has(message.localErrorCode ?? "") && (
+            <p className="mt-1 text-[13px] text-muted">Sorun sohbet geçmişinde duruyor.</p>
+          )}
           {!message.retry && (
             <p className="mt-1 text-[13px] text-muted">Soruyu yeniden yazarak gönderebilirsin.</p>
           )}
-          {onRetry && (
-            <button onClick={onRetry} className={`${textLink} mt-2`}>
-              Tekrar dene
-            </button>
-          )}
+          <RetryButton onRetry={onRetry} retryAt={message.retryAt} />
         </div>
       </div>
     );
@@ -234,7 +259,7 @@ export function TutorChat({
     async (placeholderId: string, retry: NonNullable<ChatItem["retry"]>) => {
       busyRef.current = true;
       setBusy(true);
-      patch(placeholderId, { status: "pending", localError: undefined, retry });
+      patch(placeholderId, { status: "pending", localError: undefined, retryAt: undefined, retry });
       try {
         const answer = await sendMessage(token, retry.conversationId, retry.requestId, retry.mode, retry.content);
         // Only a failure the backend marked retryable may be resent, with the same request ID.
@@ -247,6 +272,7 @@ export function TutorChat({
           localError: fail(error),
           localErrorCode: error instanceof ApiError ? error.code : undefined,
           retry: canReuseRequestId(error) ? retry : undefined,
+          retryAt: retryAllowedAt(error) ?? undefined,
         });
       } finally {
         busyRef.current = false;
@@ -271,7 +297,7 @@ export function TutorChat({
           setThreadId(created.id);
           setThreads((all) => [created, ...all]);
         } catch (error) {
-          setBanner(fail(error));
+          setBanner(errorWithWait(fail(error), error));
           busyRef.current = false;
           setBusy(false);
           return;

@@ -65,13 +65,41 @@ export function sortMessages(items: TutorMessage[]): TutorMessage[] {
 }
 
 /**
- * Whether "Tekrar dene" may resend the same request ID (contract §3): a lost response or an
- * unfinished poll (status 0), a 429 (rejected before anything was stored) or a 503. After a
- * 502/504/409 the turn is terminal, so no retry is offered.
+ * Errors after which "Tekrar dene" may resend the same request ID (contract §3): a lost
+ * response, an unfinished poll, a quota rejection (nothing was stored) and the provider's
+ * retryable 503s. Anything else, including unexpected client errors, is terminal.
  */
+const RESENDABLE = new Set([
+  "network_error",
+  "pending_timeout",
+  "tutor_rate_limited",
+  "tutor_provider_unavailable",
+  "tutor_provider_rate_limited",
+]);
+
 export function canReuseRequestId(error: unknown): boolean {
-  const status = error instanceof ApiError ? error.status : 0;
-  return status === 0 || status === 429 || status === 503;
+  return error instanceof ApiError && RESENDABLE.has(error.code);
+}
+
+/** Epoch ms before which a 429/503 must not be retried, from its Retry-After; null if none. */
+export function retryAllowedAt(error: unknown, now = Date.now()): number | null {
+  if (!(error instanceof ApiError) || !error.retryAfter) return null;
+  if (error.status !== 429 && error.status !== 503) return null;
+  return now + error.retryAfter * 1000;
+}
+
+/** "45 sn", "3 dk", "2 sa": rounded up so the button never unlocks before the server allows. */
+export function formatWait(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds < 60) return `${seconds} sn`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 60 ? `${minutes} dk` : `${Math.ceil(minutes / 60)} sa`;
+}
+
+/** The error message plus how long to wait, when the server said so. */
+export function errorWithWait(message: string, error: unknown, now = Date.now()): string {
+  const at = retryAllowedAt(error, now);
+  return at ? `${message} ${formatWait(at - now)} sonra tekrar deneyebilirsin.` : message;
 }
 
 /** Groups conversations under "Bugün", "Dün" and "Daha önce" by their last activity. */
