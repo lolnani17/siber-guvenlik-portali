@@ -127,7 +127,6 @@ _REFUSED = (
     litellm.AuthenticationError,
     litellm.PermissionDeniedError,
     litellm.NotFoundError,
-    litellm.ServiceUnavailableError,
 )
 
 

@@ -84,12 +84,24 @@ def _body():
     return {"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Firewall nedir?"}
 
 
+def _gemini_503():
+    return gateway.litellm.ServiceUnavailableError(
+        "temporarily unavailable", llm_provider="gemini", model="gemini/a"
+    )
+
+
 def _assistant(client, path):
     return next(m for m in client.get(path).json()["items"] if m["role"] == "assistant")
 
 
-def test_dropped_connection_is_terminal_and_the_same_id_never_regenerates(tutor_scenario, rag):  # noqa: F811
-    model, provider = rag(httpx.ReadError("dropped after the provider got it"))
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.ReadError("dropped after the provider got it"), _gemini_503()],
+)
+def test_unknown_outcome_is_terminal_and_the_same_id_never_regenerates(
+    tutor_scenario, rag, failure
+):  # noqa: F811
+    model, provider = rag(failure)
     with tutor_scenario.as_user(provider=provider) as client:
         path = _conversation(client, tutor_scenario)
         body = _body()

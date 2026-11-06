@@ -188,7 +188,6 @@ def _litellm_error(cls, status=None):
         _chained(_litellm_error(litellm.Timeout), httpx.ConnectTimeout("no route")),
         _litellm_error(litellm.AuthenticationError),
         _litellm_error(litellm.NotFoundError),
-        _litellm_error(litellm.ServiceUnavailableError),
     ],
 )
 def test_failures_known_to_have_produced_no_answer(exc):
@@ -206,6 +205,7 @@ def test_failures_known_to_have_produced_no_answer(exc):
          gateway.LLMOutcomeUnknown),
         (_litellm_error(litellm.InternalServerError), gateway.LLMOutcomeUnknown),
         (_litellm_error(litellm.BadGatewayError), gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.ServiceUnavailableError), gateway.LLMOutcomeUnknown),
         (ValueError("a type nobody planned for"), gateway.LLMOutcomeUnknown),
         (TimeoutError(), gateway.LLMTimeout),
         (_chained(_litellm_error(litellm.Timeout), httpx.ReadTimeout("slow")), gateway.LLMTimeout),
@@ -231,6 +231,7 @@ def _two_cloud_models(**overrides):
     [
         (httpx.ReadError("dropped after sending"), gateway.LLMOutcomeUnknown),
         (ConnectionError("reset"), gateway.LLMOutcomeUnknown),
+        (_litellm_error(litellm.ServiceUnavailableError), gateway.LLMOutcomeUnknown),
         (TimeoutError(), gateway.LLMTimeout),
     ],
 )
@@ -270,7 +271,7 @@ async def test_hanging_model_stops_at_our_own_deadline_without_a_fallback(monkey
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "raised",
-    [httpx.ConnectError("refused"), _rate_limit(), _litellm_error(litellm.ServiceUnavailableError)],
+    [httpx.ConnectError("refused"), _rate_limit()],
 )
 async def test_certain_failure_still_falls_back_to_the_next_model(monkeypatch, raised):
     calls = []
@@ -346,8 +347,9 @@ async def test_embedding_failures(monkeypatch, raised, expected):
 class _Provider:
     """A real socket that reads the whole request, counts it and drops the connection."""
 
-    def __init__(self):
+    def __init__(self, response_status: int | None = None):
         self.requests = 0
+        self.response_status = response_status
 
     async def _handle(self, reader, writer):
         head = await reader.readuntil(b"\r\n\r\n")
@@ -361,6 +363,15 @@ class _Provider:
         )
         await reader.readexactly(length)
         self.requests += 1
+        if self.response_status is not None:
+            body = b'{"error":{"message":"temporarily unavailable"}}'
+            writer.write(
+                f"HTTP/1.1 {self.response_status} Service Unavailable\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                "Connection: close\r\n\r\n".encode()
+                + body
+            )
+            await writer.drain()
         writer.close()
 
     async def __aenter__(self):
@@ -384,6 +395,23 @@ async def test_connection_dropped_after_the_provider_got_the_request_is_not_rese
             _env_file=None,
             llm_tutor_model=models[0],
             llm_fallback_models=[models[1]],
+            llm_api_key="fake",
+            llm_api_base=base,
+            llm_reasoning_effort=None,
+        )
+        with pytest.raises(gateway.LLMOutcomeUnknown):
+            await gateway.complete([{"role": "user", "content": "x"}], "tutor", settings=settings)
+    assert provider.requests == 1
+
+
+@pytest.mark.anyio
+async def test_gemini_503_is_not_retried_by_litellm_or_fallen_back():
+    provider = _Provider(response_status=503)
+    async with provider as base:
+        settings = Settings(
+            _env_file=None,
+            llm_tutor_model="gemini/a",
+            llm_fallback_models=["gemini/b"],
             llm_api_key="fake",
             llm_api_base=base,
             llm_reasoning_effort=None,

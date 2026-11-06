@@ -406,3 +406,9 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Etki: birincil model yanıt vermezse artık yedek modele geçilmez, öğrenci hata görür ve soruyu kendisi yeniden gönderir.
 - Test yalıtımı: LiteLLM import edilirken `.env`'i süreç ortamına yüklediği için `Settings(_env_file=None)` kullanan bir test yerelde gerçek Ollama'yı çağırabiliyordu; `tests/conftest.py` artık `LITELLM_MODE=PRODUCTION` ayarlıyor.
 - Testler: izole PostgreSQL + pgvector üzerinde `185 passed, 0 failed, 0 skipped` (iki kez). Migration upgrade → downgrade base → upgrade ve `alembic check` temiz. Gerçek sağlayıcı smoke'u geçti. 30 soruluk ölçüm bu düzeltmeden sonra yeniden koşulmadı.
+
+### Handoff — 2026-11-06 / Developer B — PR #28 belirsiz 503 terminal davranışı
+- PR #28 `feature/rag-tutor` üzerinde `litellm.ServiceUnavailableError` artık güvenli ret sayılmıyor; `LLMOutcomeUnknown` olarak terminal kalıyor. Yedek modele geçiş ve aynı `client_request_id` ile yeniden üretim engelleniyor.
+- Tutor API sonucu mevcut sözleşmeyi koruyor: `502 tutor_provider_error`, kayıtlı `retryable=false`; aynı ID tekrarında `200` terminal replay. Endpoint/schema/migration veya frontend değişikliği yok; #26 bu kodu zaten terminal ele alıyor.
+- Testler: yerel sahte Gemini HTTP 503’ünde upstream istek sayısı 1; API’de aynı-ID terminal replay; bağlantı kopması/timeout tek çağrı; güvenli ConnectError/429 fallback testleri korundu. İzole tmpfs PostgreSQL üzerinde migration upgrade → downgrade base → upgrade + `alembic check`; tam backend paketi `187 passed, 0 failed, 0 skipped`.
+- CI bu commit push edildiğinde yeniden tetiklenecek; gerçek Gemini anahtarı kullanılmadı. Frontend lint/typecheck/test/build bu değişiklikte değişmedi ve push sonrası GitHub CI ile doğrulanacak.
