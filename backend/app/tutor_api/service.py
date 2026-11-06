@@ -119,6 +119,30 @@ async def get_conversation(session: AsyncSession, *, user_id: UUID, conversation
     return conversation
 
 
+async def get_completed_answer(session: AsyncSession, *, user_id: UUID, message_id: UUID):
+    """A completed assistant message the caller may read (same owner and course checks as
+    get_conversation); anything else is TutorNotFound so foreign IDs reveal nothing."""
+    message = (await session.execute(select(TutorMessage).where(
+        TutorMessage.id == message_id, TutorMessage.role == "assistant",
+        TutorMessage.status == "completed",
+    ))).scalar_one_or_none()
+    if message is None or not message.content:
+        raise TutorNotFound
+    await get_conversation(session, user_id=user_id, conversation_id=message.conversation_id)
+    return message
+
+
+async def set_feedback(session: AsyncSession, *, user_id: UUID, message_id: UUID,
+                       rating: int | None):
+    """Record the caller's rating of one of their own completed answers."""
+    message = await get_completed_answer(session, user_id=user_id, message_id=message_id)
+    message.feedback = rating
+    message.feedback_at = datetime.now(UTC) if rating is not None else None
+    await session.commit()
+    await session.refresh(message)
+    return message
+
+
 async def list_messages(session: AsyncSession, *, conversation: TutorConversation,
                         limit: int, before_id: UUID | None):
     # Display order is (turn_index, user before assistant). A turn's two rows are written in

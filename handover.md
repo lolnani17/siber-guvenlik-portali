@@ -422,3 +422,10 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Üretim kodu, HTTP sözleşmesi ve migration değiştirilmedi. PR farkı yalnız `backend/tests/test_tutor_api_edges.py` ve bu handover kaydıdır.
 - Doğrulama: PR #30 odak testleri 21/21; tam backend paketi 208 geçti, 0 başarısız, 0 atlandı. İzole geçici PostgreSQL/pgvector veritabanında migration upgrade → downgrade base → upgrade ve `alembic check` temiz. `git diff --check` temiz. Frontend bu PR'da değişmedi; frontend CI mevcut PR akışında yeşildi ve senkronizasyon sonrası yeniden tetiklenecek.
 - Bekleyen: senkronize branch'i normal push etmek ve yeni head için GitHub CI sonuçlarını doğrulamak; PR merge edilmedi.
+
+### Handoff — 2026-11-06 / Developer A — Cevap geri bildirimi (öneri, onay bekliyor)
+- Branch: `feature/answer-feedback-v2`, güncel `main` tabanlı, taslak PR. #18'in backend kısmı temiz olarak yeniden kuruldu; #18 yalnız kaynak.
+- Sözleşme değişikliği (A-B-C onayı gerekli): `PUT /api/v1/tutor/messages/{id}/feedback` ve `MessageRead.feedback`. Mevcut alanlar ve davranışlar değişmez.
+- Migration: `0006_message_feedback` (`0005_content` sonrası).
+- `get_completed_answer` #31'de de aynı metinle var; hangisi önce merge edilirse diğeri güncellenir.
+- UI bu dalda yok; onaydan sonra C ile.
