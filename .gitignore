@@ -3,6 +3,7 @@
 !.env.example
 .venv/
 backend/.venv/
+backend/models/piper/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
