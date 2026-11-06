@@ -338,6 +338,13 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Testler ve sonuç: OpenAPI regression testleri `2 passed`; tam backend paketi izole PostgreSQL 16 veritabanında `91 passed, 0 failed, 0 skipped`. Yalnız bu test için oluşturulan veritabanına Alembic `0001`–`0004` uygulandı. Test veritabanı temizlendi; geliştirme DB'si ve Docker volume'ları korunup kontrol edildi.
 - Bekleyen: PR öncesi son diff/secrets incelemesi. Geliştirme DB'si ve Docker volume'ları korunmalı.
 
+### Handoff — 2026-11-06 / Developer B — Tutor mesaj sınırı tutarlılığı
+- Branch: `codex/tutor-max-content-limit-4000`, `origin/main` (`8ac7e8a`) tabanlı; commit/push yapılmadı.
+- Tamamlanan: `.env.example` içindeki `TUTOR_MAX_CONTENT_CHARS` örneği 10.000'den 4.000'e hizalandı. Kod varsayılanı ve `docs/contracts/tutor.md` değişmedi; endpoint, provider, migration veya çalışma zamanı kodu değişikliği yok.
+- Doğrulama: örnek env ile Settings değeri 4.000 yüklendi; 4.001 karakterlik içerik mevcut servis tarafından DB/provider çağrısından önce `content_too_long` olarak reddedildi. `git diff --check` ve secret taraması tamamlandı. DB migration veya tam backend paketi çalıştırılmadı; config örneği düzeltmesi bunları gerektirmiyor.
+- PR #28 entegrasyon notu: RAG modülleri mevcut TutorProvider portu ve course scope ile uyumlu; migration `0005_content` `0004_tutor_conversations` sonrasına bağlı. Genel `LLMError`'ın `TutorProviderUnavailable` olarak eşlenmesi, sonucu belirsiz olabilecek bağlantı hatalarını retryable yapabilir; A ile hata sınıflandırması/idempotency güvenliği gözden geçirilmeli.
+- Bekleyen: PR #17 `requirements.lock`, PR #28'in `litellm`, `pgvector`, `pymupdf` bağımlılıklarını içermiyor; kilidin sahibi Developer A ile son bağımlılık setine göre güncellenmesi koordine edilmeli.
+
 ### Handoff — 2026-11-06 / Developer C — frontend-only temiz branch
 - Branch ve PR: `feature/frontend`, `origin/main` `6f3ca14` tabanlı; PR `feature/frontend -> main`. Yalnız `frontend/` ve bu handover kaydı değişti. Eski `feature/web-tutor` ve `feature/frontend-ui` dalları merge edilmedi; UI kodu `frontend/` olarak gözden geçirilip taşındı, içlerindeki backend/Keycloak/RAG commit'leri alınmadı. `feature/frontend-ui -> feature/web-tutor` için açılmış bir PR varsa kapatılmalı.
 - Son merge commit (varsa): yok.
