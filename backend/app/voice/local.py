@@ -15,7 +15,7 @@ import wave
 from pathlib import Path
 
 from app.voice.ports import AudioRejected, SpeechAudio, VoiceUnavailable
-from app.voice.text import sentences
+from app.voice.text import respell_for_turkish_voice, sentences
 
 
 class FasterWhisperSTT:
@@ -87,7 +87,7 @@ class PiperTTS:
             for sentence in sentences(text):
                 chunk = io.BytesIO()
                 with wave.open(chunk, "wb") as part:
-                    voice.synthesize_wav(sentence, part)
+                    voice.synthesize_wav(respell_for_turkish_voice(sentence), part)
                 chunk.seek(0)
                 with wave.open(chunk, "rb") as part:
                     if first:

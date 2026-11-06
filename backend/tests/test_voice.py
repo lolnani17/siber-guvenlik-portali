@@ -5,9 +5,11 @@ from fastapi.testclient import TestClient
 
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
+from app.core.config import Settings, get_settings
 from app.main import app
 from app.voice.ports import AudioRejected, SpeechAudio
-from app.voice.text import sentences, speakable
+from app.voice.limits import VoiceRateLimiter
+from app.voice.text import respell_for_turkish_voice, sentences, speakable
 
 # DB-backed fixtures from the tutor API tests (skip without COURSE_TEST_DATABASE_URL).
 from tests.test_tutor_api import FakeProvider, tutor_db, tutor_scenario  # noqa: F401
@@ -162,3 +164,57 @@ def test_speech_reads_only_the_callers_own_completed_answer(tutor_scenario):  # 
     assert own.status_code == 200 and own.headers["content-type"] == "audio/wav"
     assert tts.texts == ["Başlık. Güvenlik duvarı trafiği süzer."]
     assert not_an_answer.status_code == missing.status_code == foreign.status_code == 404
+
+
+def test_limiter_counts_per_student_and_frees_up_after_a_minute():
+    now = [100.0]
+    limiter = VoiceRateLimiter(clock=lambda: now[0])
+
+    assert limiter.retry_after("a", 2) is None
+    now[0] += 10
+    assert limiter.retry_after("a", 2) is None
+    assert limiter.retry_after("a", 2) == 51  # the oldest call leaves the window in 50 s
+    assert limiter.retry_after("b", 2) is None  # another student is unaffected
+    now[0] += 50
+    assert limiter.retry_after("a", 2) is None
+
+
+def test_voice_routes_answer_429_with_retry_after_over_the_limit(voice_client):
+    client, stt, _ = voice_client
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, voice_requests_per_minute=1
+    )
+    try:
+        audio = {"content": b"ses", "headers": {"Content-Type": "audio/webm"}}
+        assert client.post("/api/v1/voice/transcribe", **audio).status_code == 200
+        limited = client.post("/api/v1/voice/transcribe", **audio)
+        speech = client.get(f"/api/v1/voice/messages/{uuid4()}/speech")
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+
+    assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1
+    assert len(stt.calls) == 1  # the over-limit recording never reached the model
+    assert speech.status_code == 429  # one limit across both routes
+
+
+@pytest.mark.parametrize(
+    ("written", "spoken"),
+    [
+        ("Phishing nedir?", "fişing nedir?"),
+        ("PHISHING ve phishing", "fişing ve fişing"),
+        ("SQL injection zafiyeti", "es kü el incekşın zafiyeti"),
+        ("injection tek başına", "incekşın tek başına"),
+        ("Firewallun görevi", "fayırvolun görevi"),
+        ("Phishing'in amacı", "fişing'in amacı"),
+    ],
+)
+def test_english_terms_are_respelled_for_the_turkish_voice(written, spoken):
+    assert respell_for_turkish_voice(written) == spoken
+
+
+def test_terms_match_only_at_the_start_of_a_word():
+    assert respell_for_turkish_voice("Kitapsql değil") == "Kitapsql değil"
+
+
+def test_stored_and_displayed_text_is_not_respelled():
+    assert speakable("Phishing nedir?") == "Phishing nedir?"

@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     voice_espeak_data_dir: str | None = None  # see app/voice/local.py PiperTTS
     voice_max_upload_bytes: int = 5_000_000
     voice_max_seconds: float = 60.0
+    voice_requests_per_minute: int = 20  # per student, transcribing and speaking together
 
     # Retrieval
     rag_top_k: int = 6

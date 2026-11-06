@@ -16,15 +16,27 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.tutor_api import service as tutor_service
 from app.users.service import get_or_create_user
+from app.voice.limits import VoiceRateLimiter
 from app.voice.ports import AudioRejected, SpeechToText, TextToSpeech, VoiceUnavailable
 from app.voice.text import speakable
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+_limiter = VoiceRateLimiter()
 
 
 def _student(identity: CurrentUser) -> None:
     if "student" not in identity.roles:
         raise HTTPException(status_code=403, detail="Student role required.")
+
+
+def _throttle(identity: CurrentUser, settings: Settings) -> None:
+    wait = _limiter.retry_after(identity.sub, settings.voice_requests_per_minute)
+    if wait is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many voice requests.",
+            headers={"Retry-After": str(wait)},
+        )
 
 
 def get_stt(request: Request) -> SpeechToText:
@@ -65,6 +77,7 @@ async def transcribe(
     """Turn a short recorded question (raw audio body, e.g. audio/webm) into text the student
     can check before sending. Raw bytes keep this free of a multipart parser dependency."""
     _student(identity)
+    _throttle(identity, settings)
     content_type = request.headers.get("content-type", "")
     if not content_type.startswith("audio/"):
         raise HTTPException(status_code=415, detail="Send the recording as an audio/* body.")
@@ -88,9 +101,11 @@ async def speech(
     identity: CurrentUser = Depends(current_user),
     session: AsyncSession = Depends(get_db_session),
     tts: TextToSpeech = Depends(get_tts),
+    settings: Settings = Depends(get_settings),
 ) -> Response:
     """Read one of the caller's completed tutor answers aloud (citations and markdown out)."""
     _student(identity)
+    _throttle(identity, settings)
     user = await get_or_create_user(session, identity)
     try:
         message = await tutor_service.get_completed_answer(

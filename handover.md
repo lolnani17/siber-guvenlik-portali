@@ -357,7 +357,9 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Değişen B dosyası: `backend/app/tutor_api/service.py` içine yalnız okuma yapan `get_completed_answer` eklendi (sahiplik ve ders kontrolü `get_conversation` üzerinden).
 - Ses Hoca'nın sesi değildir (Piper `tr_TR-dfki-medium`); Hoca'nın yazılı izni olmadan klonlama yok. Modeller yerelde çalışır, öğrenci sesi dışarı gitmez.
 - Migration yok. Yeni isteğe bağlı bağımlılıklar: `.[voice]` (`faster-whisper`, `piper-tts`, `av<19`).
-- Bekleyen: arayüz (#26 yapısına), ses uçlarına kota, gerçek mikrofonla tarayıcı denemesi.
+- Ses uçlarında öğrenci başına kota: `VOICE_REQUESTS_PER_MINUTE=20`, aşılınca 429 ve `Retry-After`. Sayaç bellekte (tek süreç).
+- İngilizce terimler yalnız genel ses için Türkçe okunuşla yazılır (`respell_for_turkish_voice`); ekrandaki ve saklanan metin değişmez, klon ses bunu kullanmaz. Whisper terimleri doğru duydu; kulakla değerlendirme bekliyor.
+- Bekleyen: arayüz (`feature/voice-ui`), gerçek mikrofonla tarayıcı denemesi.
 - Diğer geliştiricileri etkileyen: C — citation `section` şimdilik her zaman `null`; `title` belge adı, `page` gerçek sayfa. Kullanılan sözleşme alanları değişmedi.
 ### Handoff — 2026-11-06 / Developer B — Tutor mesaj sınırı tutarlılığı
 - Branch: `codex/tutor-max-content-limit-4000`, `origin/main` (`8ac7e8a`) tabanlı; commit/push yapılmadı.
