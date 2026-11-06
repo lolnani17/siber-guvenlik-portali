@@ -250,6 +250,20 @@ The API maps provider failures to stable HTTP errors: unavailable → `503 tutor
 
 If `TUTOR_PROVIDER_MODE` is unset or `unconfigured`, the API returns `503 tutor_provider_unavailable`; it does not create substitute AI text. A development mock is available only when explicitly selected in a local/development environment (or injected by automated tests). Mock responses carry `is_mock=true` and a visible mock-only marker in their text.
 
+### 4.1 Developer A's RAG provider (`TUTOR_PROVIDER_MODE=rag`)
+
+`create_app()` installs `app.tutor.provider.RagTutorProvider` as `app.state.tutor_provider` when `TUTOR_PROVIDER_MODE=rag`. Routes, schemas, persistence and authorization are unchanged. Answers to the Developer A items in §9:
+
+- **Course scope:** retrieval only reads active documents whose `course_id` equals the verified `course.course_id`. Documents ingested without a course are not visible through the API; ingest course material with `python scripts/ingest_pdf.py book.pdf --title "..." --course-id <UUID>`.
+- **Citations:** every `SourceReference` field (`document_id`, `chunk_id`, `title`, `page`) comes from the retrieved chunk, never from model output. `[n]` marks in `answer` are renumbered 1..k in order of first use, so `[n]` refers to `citations[n-1]`. Numbers the model invents are removed. `section` is not set yet.
+- **No source:** if nothing relevant is retrieved, or the model's answer has no valid `[n]` mark, the result is `source_found=false`, `citations=[]` and the fixed text `Ders kaynaklarında bu konuda bilgi bulamadım.`
+- **Modes:** `explain_topic` gives a short structured lesson, `answer_question` a direct answer (or a lesson if the student explicitly asks to be taught), `practice_question` one source-based practice question without its answer. The mode reaches the model as a server-set tag; a student cannot forge it from message text.
+- **History:** the last 6 history turns are used; old `[n]` marks are stripped from them. Short follow-ups (≤ 8 words) are searched together with the previous student question.
+- **Idempotency:** the configured LLM providers have no idempotency keys; deduplication relies on `tutor_api`'s `client_request_id` handling.
+- **Errors:** when every configured model (or the embedding model) fails, the provider raises `TutorProviderUnavailable` (retryable). Any other exception surfaces as `provider_error`.
+- **Latency:** cloud answers usually take 5–20 s. If the cloud models fail, the local fallback (`ollama_chat/gemma3:4b`) takes 30–90 s on an 8 GB laptop, which exceeds the default `TUTOR_PROVIDER_TIMEOUT_SECONDS=45`; raise it (e.g. 150) on machines that rely on the local fallback.
+- `is_mock` is always `false`.
+
 ## 5. Status codes and safe errors
 
 Errors use `application/problem+json` with stable `type`, `title`, `status`, `detail`, and machine-readable `code`. `detail` never contains provider response bodies or internal exceptions.

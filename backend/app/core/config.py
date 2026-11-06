@@ -33,6 +33,30 @@ class Settings(BaseSettings):
     tutor_conversations_per_day: int = 50
     cors_allowed_origins: str = ""
 
+    # LLM gateway (Developer A). Model names use LiteLLM's "provider/model" format,
+    # e.g. "openai/gpt-4o-mini", "dashscope/qwen-plus", "ollama/qwen2.5:3b".
+    llm_tutor_model: str = "openai/gpt-4o-mini"
+    llm_fallback_models: list[str] = []
+    llm_api_key: SecretStr | None = None
+    llm_api_base: str | None = None
+    llm_timeout_seconds: float = 60.0
+    llm_max_output_tokens: int = 1200  # room for a structured lesson
+    # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
+    # Cloud calls get this effort level plus extra token headroom so the lesson is not cut
+    # off before its citations. Empty disables both. Local Ollama calls ignore it.
+    llm_reasoning_effort: str | None = "low"
+    llm_reasoning_token_headroom: int = 1024
+    # Ollama defaults to a small context window that silently truncates the sources.
+    llm_context_tokens: int = 8192
+    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_dimensions: int = 1024
+    embedding_api_key: SecretStr | None = None
+    embedding_api_base: str | None = None
+
+    # Retrieval
+    rag_top_k: int = 6
+    rag_min_similarity: float = 0.3
+
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",
         env_file_encoding="utf-8",
