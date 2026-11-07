@@ -20,11 +20,46 @@ docker compose --env-file .env -f infra/docker-compose.yml ps
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".\backend[dev]"
+python -m pip install --require-hashes -r .\backend\requirements.lock
+python -m pip install --no-deps -e ".\backend"
 Set-Location backend
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
+
+Backend bağımlılıkları `backend/requirements.lock` içindeki sürüm ve SHA-256
+hash'leriyle kurulur. `--require-hashes` eksik veya eşleşmeyen hash'lerde
+kurulumu durdurur; proje editable kurulumu `--no-deps` ile yapıldığı için
+bağımlılık çözümlemesi kilidi sessizce değiştiremez. Kilidi Python 3.12 ile
+yenilemek için backend klasöründe şu komutu çalıştırın ve değişen
+bağımlılıkları gözden geçirin:
+
+```powershell
+uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
+```
+
+### İsteğe bağlı ses bağımlılıkları (PR #31 sonrası)
+
+Whisper/Piper ses paketleri ve Python `av` kütüphanesi standart backend
+kurulumunun parçası değildir. PR #31'deki `[voice]` extra'sı `main`'e
+alındıktan sonra, ses kullanacak ortamlar için ayrı ve hash'li bir tam kilit
+üretin; bu kilit standart kilidin yerine geçer:
+
+```powershell
+Set-Location backend
+uv pip compile pyproject.toml --extra dev --extra voice --generate-hashes --python-version 3.12 --universal -o requirements-voice.lock
+python -m pip install --require-hashes -r requirements-voice.lock
+python -m pip install --no-deps -e ".[dev,voice]"
+```
+
+Bu strateji `faster-whisper`, `piper-tts` ve Python `av` paketlerinin
+sürümlerini/hash'lerini ayrı kilitte sabitler. Linux, Windows ve Docker hedefi
+ayrı ayrı doğrulanmalıdır; `av` için uyumlu wheel yoksa kaynak derlemesinin
+FFmpeg geliştirme kütüphaneleri platform imajında ayrıca sabitlenmelidir.
+Piper ses modelleri büyük ikili dosyalardır: yerel
+`backend/models/piper/` dizinine indirin; bu dizin Git
+tarafından yok sayılır ve modeller depoya eklenmez. Ses extra'sı main'e
+alınmadan bu komutlar çalıştırılmamalıdır.
 
 API `http://127.0.0.1:8000` adresinde açılır. Sağlık uçları:
 
@@ -196,3 +231,12 @@ Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker com
 `.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
 
 Arama kapsamı kapalıdır: bir ders yalnız kendi belgelerini görür; `--course-id` verilmezse yalnız derse bağlı olmayan belgelerde aranır, öğrenciler bu belgelere hiç ulaşamaz.
+
+## Bağımlılıkları güncellemek
+
+`backend/requirements.lock` her paketin tam sürümünü ve hash'ini sabitler; kurulum `--require-hashes` ile yapılır, böylece her makinede aynı ve doğrulanmış paketler kurulur. `pyproject.toml` değişince kilidi yeniden üretin ve ikisini aynı PR'da gönderin:
+
+```sh
+cd backend
+uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
+```
