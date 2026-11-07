@@ -204,8 +204,8 @@ export function TutorChat({
   );
 
   useEffect(() => {
-    voiceConfig(token()).then(setVoice);
-  }, [token]);
+    voiceConfig(token()).then(setVoice).catch(handleAuthError);
+  }, [token, handleAuthError]);
 
   useEffect(() => {
     listConversations(token(), courseId)
@@ -428,6 +428,7 @@ export function TutorChat({
                           token={token}
                           voiceLabel={voice.voice_label ?? "Yapay ses"}
                           autoPlay={!!autoPlayId && (m.serverId ?? m.id) === autoPlayId}
+                          onAuthError={handleAuthError}
                         />
                       ) : null
                     }
@@ -507,6 +508,7 @@ export function TutorChat({
                       voiceChat ? void send(text) : setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))
                     }
                     onError={setBanner}
+                    onAuthError={handleAuthError}
                   />
                 )}
                 <button

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { speech, transcribe, voiceConfig } from "@/lib/voice";
 
-const respond = (status: number, body: unknown = {}) =>
-  vi.fn(async () => new Response(JSON.stringify(body), { status }));
+const respond = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
+  vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(body), { status, headers }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,6 +21,11 @@ describe("voiceConfig", () => {
       speech_output: false,
       voice_label: null,
     });
+  });
+
+  it("reports an expired session instead of hiding voice", async () => {
+    vi.stubGlobal("fetch", respond(401));
+    await expect(voiceConfig("t")).rejects.toMatchObject({ status: 401, code: "unauthorized" });
   });
 
   it("hides voice when the network fails", async () => {
@@ -50,6 +55,23 @@ describe("transcribe", () => {
 });
 
 describe("speech", () => {
+  it("never uses the HTTP cache and can be cancelled", async () => {
+    const fetchMock = respond(200);
+    vi.stubGlobal("fetch", fetchMock);
+    const abort = new AbortController();
+
+    await speech("t", "m", abort.signal);
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/v1/voice/messages/m/speech");
+    expect(init).toMatchObject({ cache: "no-store", signal: abort.signal });
+  });
+
+  it("carries Retry-After on a 429", async () => {
+    vi.stubGlobal("fetch", respond(429, {}, { "Retry-After": "30" }));
+    await expect(speech("t", "m")).rejects.toMatchObject({ status: 429, code: "voice_rate_limited", retryAfter: 30 });
+  });
+
   it("fails with a typed error when synthesis is unavailable", async () => {
     vi.stubGlobal("fetch", respond(503));
     await expect(speech("t", "m")).rejects.toBeInstanceOf(ApiError);
