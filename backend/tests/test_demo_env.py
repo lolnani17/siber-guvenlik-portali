@@ -101,4 +101,3 @@ def test_windows_essentials_are_passed_on():
     env = _load().child_environment("web", DEMO, parent, Path("repo") / ".env.demo")
     assert env["SYSTEMROOT"] == "C:\\Windows" and env["TEMP"] == "C:\\Temp"
     assert "SECRET_TOKEN" not in env
-
