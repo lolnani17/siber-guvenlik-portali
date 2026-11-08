@@ -6,7 +6,7 @@ writes tutor tables and never lets a client choose whose message to read.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,8 @@ from app.voice.text import speakable
 
 router = APIRouter(prefix="/voice", tags=["voice"])
 _limiter = VoiceRateLimiter()
+# Transcripts and generated speech are a student's private data; no cache may keep them.
+_PRIVATE = {"Cache-Control": "no-store"}
 
 
 def _student(identity: CurrentUser) -> None:
@@ -39,6 +41,8 @@ def _throttle(identity: CurrentUser, settings: Settings) -> None:
         )
 
 
+# Providers are looked up inside each route, after the role check: a disabled feature must not
+# answer 503 to a caller who should get 403 (voice contract draft §2).
 def get_stt(request: Request) -> SpeechToText:
     stt = getattr(request.app.state, "speech_to_text", None)
     if stt is None:
@@ -55,10 +59,11 @@ def get_tts(request: Request) -> TextToSpeech:
 
 @router.get("/config")
 async def config(
-    request: Request, identity: CurrentUser = Depends(current_user)
+    request: Request, response: Response, identity: CurrentUser = Depends(current_user)
 ) -> dict[str, bool | str | None]:
     """What the UI may offer: microphone input, spoken answers, and whose voice it is."""
     _student(identity)
+    response.headers.update(_PRIVATE)
     tts = getattr(request.app.state, "text_to_speech", None)
     return {
         "speech_input": getattr(request.app.state, "speech_to_text", None) is not None,
@@ -70,14 +75,15 @@ async def config(
 @router.post("/transcribe")
 async def transcribe(
     request: Request,
+    response: Response,
     identity: CurrentUser = Depends(current_user),
-    stt: SpeechToText = Depends(get_stt),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, str]:
     """Turn a short recorded question (raw audio body, e.g. audio/webm) into text the student
     can check before sending. Raw bytes keep this free of a multipart parser dependency."""
     _student(identity)
     _throttle(identity, settings)
+    stt = get_stt(request)
     content_type = request.headers.get("content-type", "")
     if not content_type.startswith("audio/"):
         raise HTTPException(status_code=415, detail="Send the recording as an audio/* body.")
@@ -92,20 +98,22 @@ async def transcribe(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except VoiceUnavailable as exc:
         raise HTTPException(status_code=503, detail="Speech input is unavailable.") from exc
+    response.headers.update(_PRIVATE)
     return {"text": text}
 
 
 @router.get("/messages/{message_id}/speech")
 async def speech(
     message_id: UUID,
+    request: Request,
     identity: CurrentUser = Depends(current_user),
     session: AsyncSession = Depends(get_db_session),
-    tts: TextToSpeech = Depends(get_tts),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Read one of the caller's completed tutor answers aloud (citations and markdown out)."""
     _student(identity)
     _throttle(identity, settings)
+    tts = get_tts(request)
     user = await get_or_create_user(session, identity)
     try:
         message = await tutor_service.get_completed_answer(
@@ -122,5 +130,5 @@ async def speech(
     return Response(
         content=audio.data,
         media_type=audio.media_type,
-        headers={"Cache-Control": "private, max-age=3600"},
+        headers=_PRIVATE,
     )

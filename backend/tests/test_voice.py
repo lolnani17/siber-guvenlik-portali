@@ -218,3 +218,52 @@ def test_terms_match_only_at_the_start_of_a_word():
 
 def test_stored_and_displayed_text_is_not_respelled():
     assert speakable("Phishing nedir?") == "Phishing nedir?"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("get", "/api/v1/voice/config", {}),
+        ("post", "/api/v1/voice/transcribe", {"content": b"ses", "headers": {"Content-Type": "audio/webm"}}),
+        ("get", f"/api/v1/voice/messages/{uuid4()}/speech", {}),
+    ],
+)
+def test_role_is_checked_before_a_disabled_feature_answers(method, path, kwargs):
+    teacher = CurrentUser(sub=f"teacher-{uuid4()}", roles=frozenset({"teacher"}))
+    app.dependency_overrides[current_user] = lambda: teacher
+    had_stt = hasattr(app.state, "speech_to_text")
+    had_tts = hasattr(app.state, "text_to_speech")
+    assert not had_stt and not had_tts  # voice is off: the case where 503 used to win
+    try:
+        with TestClient(app) as client:
+            response = client.request(method, path, **kwargs)
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+    assert response.status_code == 403
+
+
+def test_voice_responses_are_never_cached(voice_client):
+    client, _, _ = voice_client
+    config = client.get("/api/v1/voice/config")
+    transcript = client.post(
+        "/api/v1/voice/transcribe", content=b"ses", headers={"Content-Type": "audio/webm"}
+    )
+    assert config.headers["Cache-Control"] == "no-store"
+    assert transcript.headers["Cache-Control"] == "no-store"
+
+
+def test_spoken_answer_is_never_cached(tutor_scenario):  # noqa: F811
+    with tutor_scenario.as_user(provider=FakeProvider()) as client:
+        conversation = client.post(
+            "/api/v1/tutor/conversations", json={"course_id": str(tutor_scenario.course_id)}
+        ).json()
+        path = f"/api/v1/tutor/conversations/{conversation['id']}/messages"
+        client.post(path, json={"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Soru"})
+        answer = next(m for m in client.get(path).json()["items"] if m["role"] == "assistant")
+        app.state.text_to_speech = FakeTTS()
+        try:
+            response = client.get(f"/api/v1/voice/messages/{answer['id']}/speech")
+        finally:
+            del app.state.text_to_speech
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
