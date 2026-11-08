@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -78,7 +79,9 @@ class Settings(BaseSettings):
     rag_min_similarity: float = 0.33
 
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[3] / ".env",
+        # PORTAL_ENV_FILE (read at start-up) lets an isolated environment such as the classroom
+        # demo replace .env entirely, so a missing setting never falls back to a developer value.
+        env_file=os.environ.get("PORTAL_ENV_FILE") or Path(__file__).resolve().parents[3] / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
