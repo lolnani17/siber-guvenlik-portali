@@ -216,13 +216,13 @@ python scripts/run_eval.py evals/nist_tr.jsonl --course-id <ders-uuid>   # kendi
 
 ```sh
 cd backend && pip install -e ".[voice]"     # faster-whisper (konuşma → yazı), piper (yazı → konuşma)
-.venv/bin/python -m piper.download_voices tr_TR-dfki-medium --download-dir models/piper
+python -m piper.download_voices tr_TR-dfki-medium --download-dir models/piper
 # .env: VOICE_STT_PROVIDER=faster-whisper  VOICE_TTS_PROVIDER=piper
 ```
 
-Whisper `small` modeli ilk kullanımda indirilir (~460 MB). Bu ses **Hoca'nın sesi değildir**; arayüz her cevabın yanında bunu yazar. Hoca'nın yazılı rızası ve kayıtları geldiğinde aynı `TextToSpeech` portuna ses klonu bağlanır (ayrıntı: [docs/decisions.md](docs/decisions.md) K19).
+`pip install -e ".[voice]"` hızlı, isteğe bağlı kurulumdur; `pyproject.toml` içindeki sürüm aralıklarını kullanır ve hash doğrulaması yapmaz. Tekrarlanabilir/hash doğrulamalı kurulum için yukarıdaki `requirements-voice.lock` yönergelerini izleyin. Bu lockfile şu anda depoda bulunmuyor.
 
-Son komut başarılıysa realm'in OIDC discovery belgesi JSON olarak döner. İlk açılışta Keycloak'ın hazır olması bir dakika sürebilir.
+Whisper `small` modeli ilk kullanımda indirilir (~460 MB). Bu ses **Hoca'nın sesi değildir**; arayüz her cevabın yanında bunu yazar. Hoca'nın yazılı rızası ve kayıtları geldiğinde aynı `TextToSpeech` portuna ses klonu bağlanır (ayrıntı: [docs/decisions.md](docs/decisions.md) K19).
 
 Testleri backend klasöründen çalıştırın:
 
