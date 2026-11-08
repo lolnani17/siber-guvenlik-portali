@@ -20,11 +20,46 @@ docker compose --env-file .env -f infra/docker-compose.yml ps
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".\backend[dev]"
+python -m pip install --require-hashes -r .\backend\requirements.lock
+python -m pip install --no-deps -e ".\backend"
 Set-Location backend
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
+
+Backend bağımlılıkları `backend/requirements.lock` içindeki sürüm ve SHA-256
+hash'leriyle kurulur. `--require-hashes` eksik veya eşleşmeyen hash'lerde
+kurulumu durdurur; proje editable kurulumu `--no-deps` ile yapıldığı için
+bağımlılık çözümlemesi kilidi sessizce değiştiremez. Kilidi Python 3.12 ile
+yenilemek için backend klasöründe şu komutu çalıştırın ve değişen
+bağımlılıkları gözden geçirin:
+
+```powershell
+uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
+```
+
+### İsteğe bağlı ses bağımlılıkları (PR #31 sonrası)
+
+Whisper/Piper ses paketleri ve Python `av` kütüphanesi standart backend
+kurulumunun parçası değildir. PR #31'deki `[voice]` extra'sı `main`'e
+alındıktan sonra, ses kullanacak ortamlar için ayrı ve hash'li bir tam kilit
+üretin; bu kilit standart kilidin yerine geçer:
+
+```powershell
+Set-Location backend
+uv pip compile pyproject.toml --extra dev --extra voice --generate-hashes --python-version 3.12 --universal -o requirements-voice.lock
+python -m pip install --require-hashes -r requirements-voice.lock
+python -m pip install --no-deps -e ".[dev,voice]"
+```
+
+Bu strateji `faster-whisper`, `piper-tts` ve Python `av` paketlerinin
+sürümlerini/hash'lerini ayrı kilitte sabitler. Linux, Windows ve Docker hedefi
+ayrı ayrı doğrulanmalıdır; `av` için uyumlu wheel yoksa kaynak derlemesinin
+FFmpeg geliştirme kütüphaneleri platform imajında ayrıca sabitlenmelidir.
+Piper ses modelleri büyük ikili dosyalardır: yerel
+`backend/models/piper/` dizinine indirin; bu dizin Git
+tarafından yok sayılır ve modeller depoya eklenmez. Ses extra'sı main'e
+alınmadan bu komutlar çalıştırılmamalıdır.
 
 API `http://127.0.0.1:8000` adresinde açılır. Sağlık uçları:
 
@@ -175,15 +210,19 @@ python scripts/run_eval.py evals/nist_tr.jsonl --course-id <ders-uuid>   # kendi
 
 Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
-Kurulum doğrulama:
+### Sesli ikiz (aşama 3a, genel sesle)
 
-```powershell
-docker compose --env-file .env -f infra/docker-compose.yml ps
-docker compose --env-file .env -f infra/docker-compose.yml logs --tail=100 keycloak-db-setup keycloak
-Invoke-WebRequest http://localhost:8080/realms/siber-portal/.well-known/openid-configuration
+Öğrenci sorusunu sesle sorabilir, cevabı dinleyebilir. İki model de yerelde çalışır; öğrencinin sesi dışarı gitmez.
+
+```sh
+cd backend && pip install -e ".[voice]"     # faster-whisper (konuşma → yazı), piper (yazı → konuşma)
+python -m piper.download_voices tr_TR-dfki-medium --download-dir models/piper
+# .env: VOICE_STT_PROVIDER=faster-whisper  VOICE_TTS_PROVIDER=piper
 ```
 
-Son komut başarılıysa realm'in OIDC discovery belgesi JSON olarak döner. İlk açılışta Keycloak'ın hazır olması bir dakika sürebilir.
+`pip install -e ".[voice]"` hızlı, isteğe bağlı kurulumdur; `pyproject.toml` içindeki sürüm aralıklarını kullanır ve hash doğrulaması yapmaz. Tekrarlanabilir/hash doğrulamalı kurulum için yukarıdaki `requirements-voice.lock` yönergelerini izleyin. Bu lockfile şu anda depoda bulunmuyor.
+
+Whisper `small` modeli ilk kullanımda indirilir (~460 MB). Bu ses **Hoca'nın sesi değildir**; arayüz her cevabın yanında bunu yazar. Hoca'nın yazılı rızası ve kayıtları geldiğinde aynı `TextToSpeech` portuna ses klonu bağlanır (ayrıntı: [docs/decisions.md](docs/decisions.md) K19).
 
 Testleri backend klasöründen çalıştırın:
 
@@ -196,3 +235,12 @@ Yerel servisleri ve veriyi koruyarak durdurmak için repo kökünden `docker com
 `.env` yerel ayarlar içindir ve Git tarafından yok sayılır. `.env.example` yalnızca örnek/yer tutucu değerler içerir. Parolaları paylaşmayın veya commit etmeyin; bu `start-dev` kurulumu üretim ortamı için değildir.
 
 Arama kapsamı kapalıdır: bir ders yalnız kendi belgelerini görür; `--course-id` verilmezse yalnız derse bağlı olmayan belgelerde aranır, öğrenciler bu belgelere hiç ulaşamaz.
+
+## Bağımlılıkları güncellemek
+
+`backend/requirements.lock` her paketin tam sürümünü ve hash'ini sabitler; kurulum `--require-hashes` ile yapılır, böylece her makinede aynı ve doğrulanmış paketler kurulur. `pyproject.toml` değişince kilidi yeniden üretin ve ikisini aynı PR'da gönderin:
+
+```sh
+cd backend
+uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
+```

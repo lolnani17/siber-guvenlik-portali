@@ -23,6 +23,13 @@ dependencies = [
 dev = [
     "pytest>=8.3,<9.0",
 ]
+# Digital twin voice (stage 3a), local models only: pip install -e ".[voice]"
+voice = [
+    "faster-whisper>=1.1,<2.0",
+    "piper-tts>=1.3,<2.0",
+    # faster-whisper 1.2 passes av.open(metadata_errors=...), which av 19 removed.
+    "av>=11,<19",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
