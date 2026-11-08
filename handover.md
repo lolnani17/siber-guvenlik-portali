@@ -514,3 +514,10 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Değiştirilen B kapsamı: `scripts/demo.sh`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `.gitignore`, `docs/decisions.md`, bu kayıtla `handover.md`.
 - Doğrulama: demo/preflight/seeder odaklı testler `33 passed, 1 skipped` (tek skip izole `COURSE_TEST_DATABASE_URL` isteyen seeder entegrasyon testi). Tam backend `164 passed, 97 skipped, 3 failed`; DB gerektiren testler izole DB sağlanmadığı için atlandı. Üç mevcut `demo_env` testi Windows PATH/Unix yol/symlink ortam varsayımları nedeniyle başarısız; bu dosyalar bu değişiklikte düzenlenmedi. `bash -n scripts/demo.sh`, `compileall` ve `git diff --check` başarılı. Geliştirme DB'si, Keycloak ve Docker volume'ları kullanılmadı; `demo.sh`, migration ve seeder çalıştırılmadı.
 - Bekleyen: Linux CI'da yeni branch doğrulanmalı. Bu branch yalnız PR #32 tabanına PR olarak açılmalı; `main`'e doğrudan merge edilmemeli.
+
+### Handoff — 2026-11-08 / Developer A — Gemini anahtarı bağlantı kontrolü, `demo_env` Windows uyumu
+- Branch: `feature/llm-key-check`, güncel `main` tabanlı.
+- Eklenen: `backend/scripts/check_llm.py`. `.env` ya da `--env-file ../.env.demo` ile her modeli (birincil, yedekler, arama) küçük bir istekle dener ve durum yazar: çalışıyor, anahtar yok, anahtar geçersiz, kota, model yok, ulaşılamıyor, süre doldu. Anahtarı ve sağlayıcının hata metnini hiç basmaz; Gemini hataları anahtarlı URL'yi içerebilir. README'ye "Gemini anahtarını bağlama" adımları eklendi.
+- Denendi: Developer A makinesinde `flash`, `flash-lite`, yerel `gemma3:4b` ve `bge-m3`'ün dördü de "çalışıyor".
+- Windows: B'nin #39 kaydında düşen üç `demo_env` testi düzeltildi; testlerde Unix yol varsayımı kalmadı, sembolik bağ izni yoksa ilgili test atlanıyor. `demo_env.py` artık Windows'un gerektirdiği `SYSTEMROOT`, `TEMP`, `USERPROFILE` gibi değişkenleri de alt sürece aktarıyor; aksi halde Python Windows'ta başlamazdı. Windows'ta çalıştırılmadı; B'nin doğrulaması gerekiyor.
+- API, sözleşme, migration değişmedi.
