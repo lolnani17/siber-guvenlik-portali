@@ -477,3 +477,4 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Migration: `0006_message_feedback` (`0005_content` sonrası).
 - `get_completed_answer` #31'de de aynı metinle var; hangisi önce merge edilirse diğeri güncellenir.
 - UI bu dalda yok; onaydan sonra C ile.
+- 2026-11-08 ek: 👍/👎 arayüzü (`frontend/components/tutor-chat.tsx`, `frontend/lib/tutor.ts::rateAnswer`) eklendi; oy hemen görünür, sunucu reddederse geri alınır. lint, tip denetimi, 56 test ve build temiz. Tarayıcıda uçtan uca denenmedi (deneme oturumu yarıda kaldı). Sözleşme onayı gelmeden merge edilmemeli.

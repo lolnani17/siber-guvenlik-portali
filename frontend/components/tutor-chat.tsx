@@ -17,6 +17,7 @@ import {
   linkCitations,
   messages as listMessages,
   prependOlder,
+  rateAnswer,
   MODES,
   NOT_FOUND,
   sendMessage,
@@ -36,6 +37,8 @@ type ChatItem = TutorMessage & {
   localErrorCode?: string;
   /** Epoch ms from the server's Retry-After; the retry stays disabled until then. */
   retryAt?: number;
+  /** Server ID of an answer delivered in this tab (its `id` stays the placeholder React key). */
+  serverId?: string;
 };
 
 const SUGGESTIONS: { mode: TutorMode; text: string }[] = [
@@ -76,7 +79,39 @@ function RetryButton({ onRetry, retryAt }: { onRetry?: () => void; retryAt?: num
   );
 }
 
-function AssistantMessage({ message, onRetry }: { message: ChatItem; onRetry?: () => void }) {
+/** 👍/👎 under a completed answer, including "not in the sources" ones: those show which
+ * topics the course material should cover. Clicking the chosen one again takes it back. */
+function Rating({ value, onRate }: { value: -1 | 1 | null; onRate: (rating: -1 | 1 | null) => void }) {
+  return (
+    <div className="mt-3 flex items-center gap-1 text-[13px] text-muted">
+      <span className="mr-1">İşine yaradı mı?</span>
+      {([1, -1] as const).map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          aria-label={option === 1 ? "Faydalı" : "Faydalı değil"}
+          onClick={() => onRate(value === option ? null : option)}
+          className={`rounded-md border px-2 py-0.5 ${
+            value === option ? "border-accent bg-accent-soft text-accent" : "border-border hover:border-accent"
+          }`}
+        >
+          {option === 1 ? "👍" : "👎"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AssistantMessage({
+  message,
+  onRetry,
+  onRate,
+}: {
+  message: ChatItem;
+  onRetry?: () => void;
+  onRate?: (rating: -1 | 1 | null) => void;
+}) {
   const sources = message.citations ?? [];
   if (message.status === "pending") {
     return (
@@ -148,6 +183,7 @@ function AssistantMessage({ message, onRetry }: { message: ChatItem; onRetry?: (
           ))}
         </ol>
       )}
+      {onRate && <Rating value={message.feedback ?? null} onRate={onRate} />}
     </div>
   );
 }
@@ -241,7 +277,7 @@ export function TutorChat({
         const answer = await sendMessage(token, retry.conversationId, retry.requestId, retry.mode, retry.content);
         // Only a failure the backend marked retryable may be resent, with the same request ID.
         const again = answer.status === "failed" && answer.retryable ? retry : undefined;
-        patch(placeholderId, { ...answer, id: placeholderId, retry: again });
+        patch(placeholderId, { ...answer, id: placeholderId, serverId: answer.id, retry: again });
       } catch (error) {
         patch(placeholderId, {
           status: "failed",
@@ -394,7 +430,23 @@ export function TutorChat({
               ) : (
                 <div key={m.id}>
                   <p className="mb-1.5 text-sm font-semibold">AI Tutor</p>
-                  <AssistantMessage message={m} onRetry={m.retry && !busy ? () => deliver(m.id, m.retry!) : undefined} />
+                  <AssistantMessage
+                    message={m}
+                    onRetry={m.retry && !busy ? () => deliver(m.id, m.retry!) : undefined}
+                    onRate={
+                      // Only answers that exist on the server: loaded, or delivered in this tab.
+                      m.status === "completed" && !!m.content && (!!m.serverId || !m.id.startsWith("pending-"))
+                        ? (rating) => {
+                            const before = m.feedback ?? null;
+                            patch(m.id, { feedback: rating });
+                            rateAnswer(token(), m.serverId ?? m.id, rating).catch((error) => {
+                              patch(m.id, { feedback: before }); // the server did not take it
+                              setBanner(fail(error));
+                            });
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               ),
             )}
