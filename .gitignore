@@ -12,5 +12,6 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+.demo-logs/
 .playwright-mcp/
 backend/models/

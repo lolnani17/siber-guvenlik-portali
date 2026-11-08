@@ -473,6 +473,23 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Doğrulama: yalnız test için oluşturulmuş, volume'suz/tmpfs pgvector container'ında migration `upgrade head → downgrade base → upgrade head` ve `alembic check` başarılı; hedef DB, container kimliği ve container IP/port migration öncesi doğrulandı. Tam backend: `223 passed, 0 failed, 0 skipped`; test paketi gerçek dış servis kullanmadı. 14 Pydantic/LiteLLM `ReadOnly` TypedDict uyarısı görüldü.
 - Kapsam sınırı: gerçek Keycloak, gerçek Gemini/Ollama ve canlı RAG davranışı test edilmedi. Değişiklik commit/push/merge edilmedi.
 
+### Handoff — 2026-11-06 / Developer A — Sınıf demosu kurulumu
+- Branch: `feature/demo-setup`, güncel `main` tabanlı. Eklenen: `scripts/demo.sh`, `backend/scripts/seed_demo_course.py`, `docs/demo.md`, `backend/tests/test_seed_demo_course.py`. API, sözleşme ve migration değişmedi.
+- Profil, ders ve kayıt servisler üzerinden yazılır; demo hesapları `test_student` ve `test_teacher`.
+- Hesap kimliği Keycloak'tan okunur; admin parolası argv'ye geçmez, konteynerin kendi ortamından alınır.
+
+### Handoff — 2026-11-08 / Developer A — #32 demo, #35 yalıtım arayüzüne bağlandı
+- `scripts/demo.sh` artık B'nin sırasını izliyor: `demo_preflight.py plan` → yalıtılmış `docker compose --project-name ... -f docker-compose.yml -f docker-compose.demo.yml up` → `verify` → `migrate` → demo hesapları (doğrulanmış issuer) → demo dersi → isteğe bağlı kaynak PDF → API ve web.
+- B'nin istediği üç düzeltme: (1) seed, aynı kod/dönemdeki başka öğretmenin dersini reddediyor; (2) kaynak yalnız açıkça verilince bağlanıyor (`DEMO_SOURCE_PDF` ya da `--attach-document`), `--attach-unassigned` kaldırıldı; (3) `kcadm` geçici yapılandırması kesintide de siliniyor (`trap`).
+- Yeni: `backend/scripts/demo_env.py` her sürece yalnız gerekeni verir (web'e sır yok). `backend/app/core/config.py`: `PORTAL_ENV_FILE` ayarlıysa `.env` yerine o dosya okunur; ayarlı değilse davranış aynı. B için: paylaşılan dosyada küçük, geriye uyumlu değişiklik.
+- `demo_preflight.py`, `demo.env.example` ve `docker-compose.demo.yml` değiştirilmedi.
+- **İlk canlı deneme (2026-11-08)** yalıtılmış demoyu baştan sona çalıştırdı: preflight → `verify` → `migrate` → hesaplar → ders → kaynak PDF → API ve web. Tarayıcıda `test_student` ile demo Keycloak'ına (`127.0.0.1:8181`) giriş, gerçek Gemini cevabı ve sayfa numaralı kaynaklar.
+- Canlı denemede bulunan ve düzeltilen B dosyası hataları (`backend/scripts/demo_preflight.py`, B için işaretli):
+  1. Docker adlandırılmış volume'u `HostConfig.Binds` içinde de gösteriyor; "Binds boş olmalı" kontrolü doğru kurulmuş DB'yi reddediyordu. Artık yalnız demo volume'u dışındaki girdiler reddediliyor.
+  2. Volume etiketleri konteynerin `Mounts` bilgisinde yok; `docker volume inspect` ile okunuyor. Kontrolün kendisi değişmedi.
+  İkisine gerçek Docker çıktısı biçiminde test eklendi.
+- Canlı denemede bulunan A hataları: (1) çalışan kendi konteynerlerimiz portu tuttuğu için ikinci çalıştırma reddediliyordu; proje konteynerleri çalışıyorsa port kontrolü atlanıyor, `verify` yine çalışıyor. (2) Editable kurulum `app`'i başka bir checkout'a bağlayabiliyor; `demo_env.py` artık `PYTHONPATH`'i bu checkout'a sabitliyor. Bu yüzden ilk denemede ingest geliştirme DB'sine bağlanmış, yabancı anahtar hatasıyla reddedilmişti; geliştirme DB'sine hiçbir şey yazılmadı.
+
 ### Handoff — 2026-11-08 / Developer C — #33 ses arayüzü inceleme düzeltmeleri (B'nin incelemesi)
 - Branch: `feature/voice-ui` (#33). Yalnız `frontend/` ve bu kayıt; backend ve ses API sözleşmesi değişmedi. #33 merge edilmeyecek; #31 main'e girince güncel main ile senkronize edilip son CI/entegrasyon testi yapılacak.
 - (1) İptal ve sayfadan çıkış: kayıt sırasında "İptal" düğmesi var. İptalde ve sohbet sayfasından çıkışta kayıt `cancelled` işaretlenir, `MediaRecorder.onstop` yükleme yapmaz, devam eden `/transcribe` isteği `AbortController` ile kesilir. İptal edilen ses backend'e gitmez.
@@ -488,3 +505,12 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Rol kontrolü artık sağlayıcı aramasından önce: ses kapalıyken öğrenci olmayan çağıran 503 değil 403 alır. Sıra: 401 → 403 → 429 → 503 → içerik/sahiplik.
 - Ses yanıtları (`config`, `transcribe`, `speech`) `Cache-Control: no-store` döner; önceki `private, max-age=3600` kaldırıldı (taslak §5 önerisi).
 - Değişmeyen, A-B-C kararı bekleyen: kararlı hata kodları, model zaman aşımı, çok süreçli kota, isteğe bağlı ses kilidi (`requirements-voice.lock`, B'nin önerdiği gibi #31 merge sonrası).
+
+### Handoff — 2026-11-08 / Developer B — PR #32 preflight sırası ve main senkronizasyonu
+- Branch: `fix/demo-setup-final-integration`, başlangıç `origin/feature/demo-setup` (`5bbeb20`); `origin/main` (`a709202`) normal merge ile alındı. PR #32'nin kaynak branch'i değiştirilmedi.
+- Güvenlik düzeltmesi: `scripts/demo.sh` artık `.env.demo` için `demo_preflight.py plan` çağrısını her çalıştırmada Compose işlemlerinden önce yapıyor; plan başarısızsa log dizini, Compose `up`, verify, migration veya seed başlamıyor. Proje adı yalnız başarılı plan sonrasında Compose çağrısında kullanılıyor.
+- `demo_preflight.py plan`, yapılandırmayı önce doğruluyor. Yeni kurulumda portları ve aynı adlı eski volume'u kontrol ediyor; mevcut Compose kaynaklarını ancak servis kümesi tam ise ve `verify_running_target` DB cluster/volume/container kimliği ile Keycloak issuer'ını doğrularsa yeniden kullanıyor. Kısmi kaynak veya doğrulanamayan volume fail-closed reddediliyor. Seeder, belge atama, kullanıcı ve ders sahipliği koduna dokunulmadı.
+- Çakışmalar elle çözüldü: `.gitignore`'da `.demo-logs/`, `.playwright-mcp/` ve `backend/models/` kuralları korundu; `docs/decisions.md` K19 ses ve K20 demo kararlarını birlikte tuttu; `handover.md` içindeki A/B/C geçmişi ile PR #31/#33, #35, #37 ve demo kayıtları korundu. API/migration değişikliği yok.
+- Değiştirilen B kapsamı: `scripts/demo.sh`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `.gitignore`, `docs/decisions.md`, bu kayıtla `handover.md`.
+- Doğrulama: demo/preflight/seeder odaklı testler `33 passed, 1 skipped` (tek skip izole `COURSE_TEST_DATABASE_URL` isteyen seeder entegrasyon testi). Tam backend `164 passed, 97 skipped, 3 failed`; DB gerektiren testler izole DB sağlanmadığı için atlandı. Üç mevcut `demo_env` testi Windows PATH/Unix yol/symlink ortam varsayımları nedeniyle başarısız; bu dosyalar bu değişiklikte düzenlenmedi. `bash -n scripts/demo.sh`, `compileall` ve `git diff --check` başarılı. Geliştirme DB'si, Keycloak ve Docker volume'ları kullanılmadı; `demo.sh`, migration ve seeder çalıştırılmadı.
+- Bekleyen: Linux CI'da yeni branch doğrulanmalı. Bu branch yalnız PR #32 tabanına PR olarak açılmalı; `main`'e doğrudan merge edilmemeli.

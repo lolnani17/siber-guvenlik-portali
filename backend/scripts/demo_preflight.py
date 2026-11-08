@@ -256,7 +256,10 @@ def validate_container(inspect: Mapping[str, Any], target: DemoTarget, service: 
              f"Container name for {service} is not project-scoped.")
     binds = inspect.get("HostConfig", {}).get("Binds") or []
     if service == "db":
-        _require(not binds, "PostgreSQL cannot use a host bind mount.")
+        # Docker lists the named volume here too, as "<volume>:/var/lib/postgresql/data:rw".
+        # Only that volume is allowed; any other entry would be a host path.
+        _require(all(bind.split(":", 1)[0] == f"{target.project}_postgres_data" for bind in binds),
+                 "PostgreSQL cannot use a host bind mount.")
     elif service == "keycloak":
         _require(len(binds) == 1 and binds[0].endswith(
             ":/opt/keycloak/data/import/siber-portal-realm.json:ro"
@@ -336,11 +339,34 @@ def _container_inspect(target: DemoTarget, service: str) -> Mapping[str, Any]:
     return result[0]
 
 
+def with_volume_labels(inspect: Mapping[str, Any], volume_labels: Mapping[str, str]) -> dict[str, Any]:
+    """Container inspect output lists mounts without their volume's labels; Docker keeps those
+    on the volume itself. Copy them onto the data mount so validate_postgres_mount can check them."""
+    enriched = dict(inspect)
+    enriched["Mounts"] = [
+        {**mount, "Labels": dict(volume_labels)}
+        if mount.get("Destination") == "/var/lib/postgresql/data" and mount.get("Type") == "volume"
+        else mount
+        for mount in inspect.get("Mounts", [])
+    ]
+    return enriched
+
+
+def _volume_labels(target: DemoTarget) -> Mapping[str, str]:
+    raw = _run(["docker", "volume", "inspect", f"{target.project}_postgres_data"], cwd=target.repo_root)
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        raise DemoSafetyError("Docker returned invalid volume metadata.") from None
+    _require(isinstance(result, list) and len(result) == 1, "Demo volume identity is ambiguous.")
+    return result[0].get("Labels") or {}
+
+
 async def _verify_database(target: DemoTarget, postgres_inspect: Mapping[str, Any]) -> None:
     env_values = dotenv_values(target.env_file)
     password = str(env_values.get("POSTGRES_PASSWORD") or "")
     _require(bool(password), "Demo PostgreSQL password is missing.")
-    validate_postgres_mount(postgres_inspect, target)
+    validate_postgres_mount(with_volume_labels(postgres_inspect, _volume_labels(target)), target)
 
     container_id = str(postgres_inspect.get("Id", ""))
     _require(bool(container_id), "PostgreSQL container identity is missing.")
@@ -403,6 +429,31 @@ async def verify_running_target(target: DemoTarget) -> None:
     _verify_keycloak(target, kc)
 
 
+async def plan_target(target: DemoTarget) -> None:
+    """Validate before any Compose side effect; permit only a fully verified repeat run."""
+    _resolved_config(target)
+    services = _run(
+        _compose_prefix(target) + ["ps", "--all", "--format", "{{.Service}}"],
+        cwd=target.repo_root,
+    ).splitlines()
+    volume_name = f"{target.project}_postgres_data"
+    volumes = _run(
+        ["docker", "volume", "ls", "--format", "{{.Name}}"], cwd=target.repo_root,
+    ).splitlines()
+    matching_volumes = [name for name in volumes if name == volume_name]
+
+    if services:
+        expected = sorted(_SERVICES)
+        _require(sorted(services) == expected,
+                 "Existing demo Compose resources are partial or unexpected; refusing reuse.")
+        await verify_running_target(target)
+        return
+
+    _require(not matching_volumes,
+             "An unverified demo PostgreSQL volume already exists; refusing to reuse it.")
+    ensure_ports_free(target)
+
+
 def ensure_ports_free_for_app(target: DemoTarget) -> None:
     for port in (target.api_port, target.web_port):
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -440,10 +491,9 @@ def _load_target(env_file_arg: str, repo_root: Path) -> tuple[DemoTarget, dict[s
 
 async def _main_async(command: str, env_file_arg: str, repo_root: Path) -> None:
     target, values = _load_target(env_file_arg, repo_root)
-    _resolved_config(target)
     if command == "plan":
-        ensure_ports_free(target)
-        print("Demo target validated: isolated Compose project and loopback ports are available.")
+        await plan_target(target)
+        print("Demo target validated; new resources are clear or existing resources are verified.")
         return
 
     await verify_running_target(target)

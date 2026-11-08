@@ -244,3 +244,12 @@ Arama kapsamı kapalıdır: bir ders yalnız kendi belgelerini görür; `--cours
 cd backend
 uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 --universal -o requirements.lock
 ```
+
+### Sınıf demosu (macOS / Linux)
+
+```sh
+cp demo.env.example .env.demo   # her yer tutucuyu değiştirin
+DEMO_SOURCE_PDF=/yol/kitap.pdf sh scripts/demo.sh
+```
+
+Demo, geliştirme veritabanından ve Keycloak'tan ayrı, kendi Compose projesinde çalışır ([docs/demo-isolation.md](docs/demo-isolation.md)). Betik preflight'tan geçer, demo veritabanını ve Keycloak'ı açar, migration'ı yalnız doğrulanmış hedefte çalıştırır, `test_student` ve `test_teacher` hesaplarını ve demo dersini hazırlar, verilen kaynağı derse yükler, API ve web uygulamasını başlatır. Kontrol listesi: [docs/demo.md](docs/demo.md).
