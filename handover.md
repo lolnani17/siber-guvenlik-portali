@@ -349,6 +349,17 @@ Her geliştirici işe başlamadan `git fetch origin`, güncel main doğrulaması
 - Ölçüm: 30 soruluk `evals/nist_tr.jsonl` bu dalın koduyla: doğru parça ilk 6'da 20/20, doğru sayfa 20/20, kaynak dışında "bulamadım" 10/10, başarısız çağrı 0/30, ortanca LLM süresi 3,0 sn, en uzun 21,2 sn. 28 soru LLM'e gitti: 14'ü `flash`, 14'ü `flash-lite` ile cevaplandı (`flash` ücretsiz kotası ölçüm sırasında doldu; bir kez 503, bir kez zaman aşımı yedeğe düştü). 2 soru benzerlik eşiğinde LLM'e gitmeden elendi. Set NIST SP 800-12r1 üzerindedir, Hoca'nın materyaliyle ölçüm değildir.
 - Ortak demo smoke (#26 + bu dal, yerel birleşim, izole DB): gerçek Keycloak PKCE girişi → kayıtlı ders → gerçek Gemini cevabı → sayfa numaralı kaynak kartları; yenilemede oturum ve sohbet korunuyor; kaynak dışı soruda "bulamadım" ve "eşleşen bölüm bulunamadı" notu. Öğrenci kaydı SQL ile yapıldı, öğretmen ekranı bu turda denenmedi.
 - Bekleyen: öğrenci içeriğinin Gemini'ye gönderilmesi için kurum/KVKK kararı (ücretsiz katman dahil) gerçek öğrenciden önce gereklidir. Öğretmen PDF yükleme ekranı yok; kaynaklar komut satırından yüklenir.
+- Diğer geliştiricileri etkileyen: B — `.env.example` içindeki `TUTOR_MAX_CONTENT_CHARS=10000`, kod varsayılanı ve sözleşmedeki 4000 ile uyuşmuyor; bu PR'da değiştirilmedi. C — citation `section` şimdilik her zaman `null`; `title` belge adı, `page` gerçek sayfa. Kullanılan sözleşme alanları değişmedi. Gerçek cevapla tarayıcı smoke'u #26 ile birlikte yapılmalı.
+
+### Handoff — 2026-11-06 / Developer A — Ses backend'i (genel sesle)
+- Branch: `feature/voice-backend`, `feature/rag-tutor` (#28) üzerine. #16 yalnız kaynak; `frontend/` değişmedi.
+- Eklenen uçlar: `GET /api/v1/voice/config`, `POST /api/v1/voice/transcribe` (ham `audio/*` gövde), `GET /api/v1/voice/messages/{id}/speech`. Varsayılan `VOICE_*_PROVIDER=none`, yani özellik kapalı gelir ve uçlar 503 döner. Tutor sözleşmesi ve mevcut JSON alanları değişmedi.
+- Değişen B dosyası: `backend/app/tutor_api/service.py` içine yalnız okuma yapan `get_completed_answer` eklendi (sahiplik ve ders kontrolü `get_conversation` üzerinden).
+- Ses Hoca'nın sesi değildir (Piper `tr_TR-dfki-medium`); Hoca'nın yazılı izni olmadan klonlama yok. Modeller yerelde çalışır, öğrenci sesi dışarı gitmez.
+- Migration yok. Yeni isteğe bağlı bağımlılıklar: `.[voice]` (`faster-whisper`, `piper-tts`, `av<19`).
+- Ses uçlarında öğrenci başına kota: `VOICE_REQUESTS_PER_MINUTE=20`, aşılınca 429 ve `Retry-After`. Sayaç bellekte (tek süreç).
+- İngilizce terimler yalnız genel ses için Türkçe okunuşla yazılır (`respell_for_turkish_voice`); ekrandaki ve saklanan metin değişmez, klon ses bunu kullanmaz. Whisper terimleri doğru duydu; kulakla değerlendirme bekliyor.
+- Bekleyen: arayüz (`feature/voice-ui`), gerçek mikrofonla tarayıcı denemesi.
 - Diğer geliştiricileri etkileyen: C — citation `section` şimdilik her zaman `null`; `title` belge adı, `page` gerçek sayfa. Kullanılan sözleşme alanları değişmedi.
 ### Handoff — 2026-11-06 / Developer B — Tutor mesaj sınırı tutarlılığı
 - Branch: `codex/tutor-max-content-limit-4000`, `origin/main` (`8ac7e8a`) tabanlı; commit/push yapılmadı.
@@ -455,3 +466,8 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Üretim kodu, API sözleşmesi, frontend, Keycloak yapılandırması ve migration değişmedi. `architecture.pdf` ve mevcut worktree'ler korunmuştur.
 - Doğrulama: yalnız test için oluşturulmuş, volume'suz/tmpfs pgvector container'ında migration `upgrade head → downgrade base → upgrade head` ve `alembic check` başarılı; hedef DB, container kimliği ve container IP/port migration öncesi doğrulandı. Tam backend: `223 passed, 0 failed, 0 skipped`; test paketi gerçek dış servis kullanmadı. 14 Pydantic/LiteLLM `ReadOnly` TypedDict uyarısı görüldü.
 - Kapsam sınırı: gerçek Keycloak, gerçek Gemini/Ollama ve canlı RAG davranışı test edilmedi. Değişiklik commit/push/merge edilmedi.
+
+### Handoff — 2026-11-08 / Developer A — #31, ses sözleşmesi taslağı (#36) bulguları
+- Rol kontrolü artık sağlayıcı aramasından önce: ses kapalıyken öğrenci olmayan çağıran 503 değil 403 alır. Sıra: 401 → 403 → 429 → 503 → içerik/sahiplik.
+- Ses yanıtları (`config`, `transcribe`, `speech`) `Cache-Control: no-store` döner; önceki `private, max-age=3600` kaldırıldı (taslak §5 önerisi).
+- Değişmeyen, A-B-C kararı bekleyen: kararlı hata kodları, model zaman aşımı, çok süreçli kota, isteğe bağlı ses kilidi (`requirements-voice.lock`, B'nin önerdiği gibi #31 merge sonrası).
