@@ -2,11 +2,11 @@
 
 Links the Keycloak demo accounts to portal profiles, creates the demo course owned by the
 teacher and enrolls the student, through the same services the API uses. The tutor only searches
-a student's own course, so sources must belong to it: --attach-unassigned moves documents that
-have no course yet into the demo course.
+a student's own course, so sources must belong to it: ingest them with --course-id, or move an
+existing course-less document with --attach-document <id>. Nothing is attached implicitly.
 
 Usage (from backend/; scripts/demo.sh passes the subjects from Keycloak):
-    python scripts/seed_demo_course.py --student-sub <sub> --teacher-sub <sub> [--attach-unassigned]
+    python scripts/seed_demo_course.py --student-sub <sub> --teacher-sub <sub> [--attach-document <id>]
 """
 
 import argparse
@@ -34,6 +34,10 @@ DEFAULT_TERM = "2026-guz"
 DEFAULT_TITLE = "Siber Güvenlik (demo)"
 
 
+class SeedError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class SeedResult:
     course_id: UUID
@@ -53,7 +57,7 @@ async def seed(
     code: str = DEFAULT_CODE,
     term: str = DEFAULT_TERM,
     title: str = DEFAULT_TITLE,
-    attach_unassigned: bool = False,
+    attach_documents: tuple[UUID, ...] = (),
 ) -> SeedResult:
     teacher_identity = CurrentUser(sub=teacher_sub, roles=frozenset({"teacher"}))
     teacher = await get_or_create_user(session, teacher_identity)
@@ -62,6 +66,9 @@ async def seed(
     )
 
     course = await session.scalar(select(Course).where(Course.code == code, Course.term == term))
+    if course is not None and course.owner_user_id != teacher.id:
+        # Never enroll the demo student in, or move sources into, a course someone else owns.
+        raise SeedError(f"Course {code} {term} exists and belongs to another teacher.")
     if course is None:
         course = await create_course(
             session,
@@ -86,11 +93,21 @@ async def seed(
         )
 
     attached = 0
-    if attach_unassigned:
-        moved = await session.execute(
-            update(Document).where(Document.course_id.is_(None)).values(course_id=course_id)
+    for document_id in attach_documents:
+        document_course = await session.scalar(
+            select(Document.course_id).where(Document.id == document_id)
         )
-        attached = moved.rowcount
+        if document_course == course_id:
+            continue
+        if document_course is not None or not await session.scalar(
+            select(func.count()).select_from(Document).where(Document.id == document_id)
+        ):
+            await session.rollback()
+            raise SeedError(f"Document {document_id} is missing or belongs to another course.")
+        await session.execute(
+            update(Document).where(Document.id == document_id).values(course_id=course_id)
+        )
+        attached += 1
     active = await session.scalar(
         select(func.count()).select_from(Document).where(
             Document.course_id == course_id, Document.is_active
@@ -110,10 +127,13 @@ async def _main(args: argparse.Namespace) -> None:
                 code=args.code,
                 term=args.term,
                 title=args.title,
-                attach_unassigned=args.attach_unassigned,
+                attach_documents=tuple(args.attach_document),
             )
+    except SeedError as exc:
+        raise SystemExit(f"seed_demo_course: {exc}") from exc
     finally:
         await engine.dispose()
+    print(f"course_id={result.course_id}")
     print(f"course {args.code} {args.term}: {result.active_documents} active documents "
           f"({result.newly_attached} newly attached), student enrolled")
     if result.active_documents == 0:
@@ -129,5 +149,6 @@ if __name__ == "__main__":
     parser.add_argument("--code", default=DEFAULT_CODE)
     parser.add_argument("--term", default=DEFAULT_TERM)
     parser.add_argument("--title", default=DEFAULT_TITLE)
-    parser.add_argument("--attach-unassigned", action="store_true")
+    parser.add_argument("--attach-document", type=UUID, action="append", default=[],
+                        help="a course-less document to move into the demo course (repeatable)")
     asyncio.run(_main(parser.parse_args()))

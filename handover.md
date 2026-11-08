@@ -423,7 +423,53 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Doğrulama: PR #30 odak testleri 21/21; tam backend paketi 208 geçti, 0 başarısız, 0 atlandı. İzole geçici PostgreSQL/pgvector veritabanında migration upgrade → downgrade base → upgrade ve `alembic check` temiz. `git diff --check` temiz. Frontend bu PR'da değişmedi; frontend CI mevcut PR akışında yeşildi ve senkronizasyon sonrası yeniden tetiklenecek.
 - Bekleyen: senkronize branch'i normal push etmek ve yeni head için GitHub CI sonuçlarını doğrulamak; PR merge edilmedi.
 
+### Handoff — 2026-11-06 / Developer A — Bağımlılık kilidi
+- Branch: `chore/dependency-lock` (#17), güncel `main` ile birleştirildi; `backend/requirements.lock` RAG bağımlılıklarıyla yeniden üretildi (87 paket, hash'li). `pgvector/pgvector:0.8.7-pg16` ve `postgres:16.15-alpine` etiketleri sabitlendi.
+- Doğrulama: boş venv'e `--require-hashes` ile kurulum, izole DB'de `alembic upgrade head`, `208 passed, 0 failed, 0 skipped`.
+- Kilit `.[voice]` paketlerini içermez; ses isteğe bağlı kaldığı için ayrıca kurulur.
+- B için: CI hâlâ `pip install -e ".[dev]"` ile kuruyor; kilitten kurmak ayrı bir değişiklik.
+
+### Handoff — 2026-11-06 / Developer B — PR #17 lockfile CI ve ses kurulumu
+- Branch: `chore/dependency-lock`, PR #17; başlangıç head `35d5c5a` (`origin/main` `4d6f730` üzerine kuruluydu). PR kaynağı korunarak CI/kurulum doğrulaması eklendi.
+- Tamamlanan: GitHub Actions artık `requirements.lock` dosyasını `pip --require-hashes` ile kurar, ardından projeyi `--no-deps` ile editable kurup `pip check` çalıştırır. Böylece eksik/yanlış hash kurulumda başarısız olur ve kilit dışı eksik metadata bağımlılıkları kontrol edilir. CI ayrıca Compose dosyasını başlatmadan doğrular ve migration sonrası `alembic check` yapar; pgvector hizmet etiketi PR'daki sabit `0.8.7-pg16` ile eşleşir.
+- Değişen dosyalar: `.github/workflows/ci.yml`, `.gitignore`, `README.md`, `handover.md`. Üretim kodu, API, migration ve PR #31 kaynak kodu değişmedi.
+- Ses stratejisi: standart `requirements.lock` hafif/normal backend kapsamı olarak kalır. PR #31'in `[voice]` extra'sı main'e alındıktan sonra ses ortamı için `[dev,voice]` tam hash kilidi `requirements-voice.lock` üretir ve onunla kurulur. Piper modelleri `backend/models/piper/` altında yerel tutulur ve Git ignore edilir; `av` wheel'i hedef OS/Python ile doğrulanmalı, kaynak derlemesi gerekiyorsa FFmpeg geliştirme kütüphaneleri hedef imajda sabitlenmelidir. Bu devir PR #31 bağımlılıklarını veya model dosyalarını taşımıyor.
+- Doğrulama: temiz Python 3.12 venv'inde Windows x64 üzerinde `pip install --require-hashes -r backend/requirements.lock`, `pip install --no-deps -e backend` ve `pip check` başarılı. Geçersiz hash negatif kontrolü `pip` tarafından reddedildi. Ayrı PostgreSQL/pgvector `0.8.7-pg16` konteynerinde (yalnız tmpfs, Docker volume yok) migration upgrade → downgrade base → upgrade ve `alembic check` temiz; tam backend paketi `208 passed, 0 failed, 0 skipped`. Docker Compose config ve workflow YAML parse başarılı; `pgvector/pgvector:0.8.7-pg16` ve `postgres:16.15-alpine` imajları çekilerek tag'leri doğrulandı. `git diff --check` ve secrets taraması push öncesi tamamlanacak.
+- Ses kurulumu: `faster-whisper`, `piper-tts`, `av` normal lockfile'a eklenmedi; #31'in `[voice]` extra'sı merge edildikten sonra ayrı `requirements-voice.lock` üretilmesi ve OS/Docker hedeflerinin ayrıca test edilmesi README'de anlatıldı. Model ikilileri `backend/models/piper/` ignore edilir.
+- Bekleyen: son secret/diff incelemesi, yalnız PR #17 branch'ine normal push ve güncel commit için GitHub Actions doğrulaması. Merge yapılmadı.
+
+### Handoff — 2026-11-06 / Developer B — Demo izolasyon preflight hazırlığı
+- Branch: `codex/demo-isolation-preflight`, `origin/main` (`df70b59`, PR #17 dahil) tabanlı. PR #32 (`feature/demo-setup`, head `da0e85f`) değiştirilmedi.
+- Amaç: demo kurulumunun mevcut geliştirme PostgreSQL/Keycloak kaynaklarını seçmesini engelleyecek B-sahipli, fail-closed preflight arayüzü hazırlamak. A'nın `scripts/demo.sh`, demo seeder'ı veya Keycloak seeder'ı düzenlenmedi.
+- Değişen/eklenen dosyalar: `infra/docker-compose.demo.yml`, `demo.env.example`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `docs/demo-isolation.md`, `handover.md`.
+- Arayüz: ayrı `.env.demo`; rastgele son ekli `siber-demo-<owner>-<8-hex>` Compose projesi; PostgreSQL `portal_demo*` DB ve ayrı `keycloak_demo*` DB; loopback portları; Compose config'te sabit `container_name`, external volume, paylaşılan volume veya dev portu ret. `verify`, container/project/volume etiketlerini, canlı PostgreSQL cluster kimliğini ve OIDC issuer'ını eşleştirir. `migrate` yalnız doğrulamadan sonra `alembic upgrade head` çalıştırır; `stamp` ve cleanup komutu yoktur. Migration alt sürecine Keycloak, demo-user veya LLM sırları aktarılmaz.
+- API/provider/migration şeması değişmedi; yeni servis veya bağımlılık eklenmedi. `scripts/demo.sh` entegrasyonu Developer A'nın onay/uygulamasını bekliyor; kesin çağrı sırası `docs/demo-isolation.md` içinde.
+- Testler: preflight + Keycloak seed odaklı paket `22 passed`; tam backend paketi izole tmpfs PostgreSQL üzerinde `222 passed, 0 failed, 0 skipped`. Test DB'sinde Alembic upgrade → downgrade base → upgrade ve `alembic check` başarılı. Sentetik `.env.demo` ile Compose `plan` başarılı. Demo Compose `up`, canlı demo Keycloak, demo seed veya browser akışı çalıştırılmadı; mevcut geliştirme container/volume'larına dokunulmadı. Geçici `.env.demo` ve yalnız test için oluşturulan volume'suz PostgreSQL container temizlendi. Ruff bu ortamda kurulu değildi; lint çalıştırılmadı.
+- Bekleyen/koordinasyon: A, kendi `scripts/demo.sh` akışını plan → isolated compose up → verify → guarded migrate → verified issuer seed → ayrı API/web env profilleri sırasına bağlamalı. A ayrıca kurs sahibi kontrolü, sadece açıkça seçilen demo belgelerini iliştirme ve `kcadm` gizli yapılandırmasını kesintide silme düzeltmelerini tamamlamalı. Bu dal A'nın değişiklikleriyle birleştirilmeden önce ortak review gerekli.
+- Durum: bağımsız preflight taslağı test edildi; gerçek başlatma ve migration izolasyonu canlı kaynaklarda doğrulanmadığı için #32 entegrasyon/merge için hazır değil.
+
+### Handoff — 2026-11-06 / Developer B — Backend entegrasyon regresyon testleri
+- Branch/worktree: `test/backend-integration-regression`, güncel `origin/main` (`f68bbbe`) tabanlı ayrı worktree.
+- Eklendi: `backend/tests/test_tutor_api.py` içinde imzalı JWT → yerel kullanıcı profili/Keycloak `sub` → öğrenci/ders yetkisi → pgvector kurs kapsamlı retrieval → gerçek chunk metadata'sı taşıyan API citation'ı → aynı `client_request_id` için `201`/`200` terminal replay akışını birleştiren dikey entegrasyon testi. Deterministik embedding ve sahte LLM kullanır; gerçek Gemini/Ollama işlevini kanıtlamaz.
+- Ek assertions: öğretmen rolünün öğrenci Tutor uçlarına erişememesi, başka kullanıcının konuşmayı görememesi, kayıtlı olmayan kursa erişememesi, diğer kurs chunk'ının prompt'a girmemesi ve replay'de ikinci LLM çağrısı olmaması.
+- Üretim kodu, API sözleşmesi, frontend, Keycloak yapılandırması ve migration değişmedi. `architecture.pdf` ve mevcut worktree'ler korunmuştur.
+- Doğrulama: yalnız test için oluşturulmuş, volume'suz/tmpfs pgvector container'ında migration `upgrade head → downgrade base → upgrade head` ve `alembic check` başarılı; hedef DB, container kimliği ve container IP/port migration öncesi doğrulandı. Tam backend: `223 passed, 0 failed, 0 skipped`; test paketi gerçek dış servis kullanmadı. 14 Pydantic/LiteLLM `ReadOnly` TypedDict uyarısı görüldü.
+- Kapsam sınırı: gerçek Keycloak, gerçek Gemini/Ollama ve canlı RAG davranışı test edilmedi. Değişiklik commit/push/merge edilmedi.
+
 ### Handoff — 2026-11-06 / Developer A — Sınıf demosu kurulumu
 - Branch: `feature/demo-setup`, güncel `main` tabanlı. Eklenen: `scripts/demo.sh`, `backend/scripts/seed_demo_course.py`, `docs/demo.md`, `backend/tests/test_seed_demo_course.py`. API, sözleşme ve migration değişmedi.
 - Profil, ders ve kayıt servisler üzerinden yazılır; demo hesapları `test_student` ve `test_teacher`.
 - Hesap kimliği Keycloak'tan okunur; admin parolası argv'ye geçmez, konteynerin kendi ortamından alınır.
+
+### Handoff — 2026-11-08 / Developer A — #32 demo, #35 yalıtım arayüzüne bağlandı
+- `scripts/demo.sh` artık B'nin sırasını izliyor: `demo_preflight.py plan` → yalıtılmış `docker compose --project-name ... -f docker-compose.yml -f docker-compose.demo.yml up` → `verify` → `migrate` → demo hesapları (doğrulanmış issuer) → demo dersi → isteğe bağlı kaynak PDF → API ve web.
+- B'nin istediği üç düzeltme: (1) seed, aynı kod/dönemdeki başka öğretmenin dersini reddediyor; (2) kaynak yalnız açıkça verilince bağlanıyor (`DEMO_SOURCE_PDF` ya da `--attach-document`), `--attach-unassigned` kaldırıldı; (3) `kcadm` geçici yapılandırması kesintide de siliniyor (`trap`).
+- Yeni: `backend/scripts/demo_env.py` her sürece yalnız gerekeni verir (web'e sır yok). `backend/app/core/config.py`: `PORTAL_ENV_FILE` ayarlıysa `.env` yerine o dosya okunur; ayarlı değilse davranış aynı. B için: paylaşılan dosyada küçük, geriye uyumlu değişiklik.
+- `demo_preflight.py`, `demo.env.example` ve `docker-compose.demo.yml` değiştirilmedi.
+- **İlk canlı deneme (2026-11-08)** yalıtılmış demoyu baştan sona çalıştırdı: preflight → `verify` → `migrate` → hesaplar → ders → kaynak PDF → API ve web. Tarayıcıda `test_student` ile demo Keycloak'ına (`127.0.0.1:8181`) giriş, gerçek Gemini cevabı ve sayfa numaralı kaynaklar.
+- Canlı denemede bulunan ve düzeltilen B dosyası hataları (`backend/scripts/demo_preflight.py`, B için işaretli):
+  1. Docker adlandırılmış volume'u `HostConfig.Binds` içinde de gösteriyor; "Binds boş olmalı" kontrolü doğru kurulmuş DB'yi reddediyordu. Artık yalnız demo volume'u dışındaki girdiler reddediliyor.
+  2. Volume etiketleri konteynerin `Mounts` bilgisinde yok; `docker volume inspect` ile okunuyor. Kontrolün kendisi değişmedi.
+  İkisine gerçek Docker çıktısı biçiminde test eklendi.
+- Canlı denemede bulunan A hataları: (1) çalışan kendi konteynerlerimiz portu tuttuğu için ikinci çalıştırma reddediliyordu; proje konteynerleri çalışıyorsa port kontrolü atlanıyor, `verify` yine çalışıyor. (2) Editable kurulum `app`'i başka bir checkout'a bağlayabiliyor; `demo_env.py` artık `PYTHONPATH`'i bu checkout'a sabitliyor. Bu yüzden ilk denemede ingest geliştirme DB'sine bağlanmış, yabancı anahtar hatasıyla reddedilmişti; geliştirme DB'sine hiçbir şey yazılmadı.
+
