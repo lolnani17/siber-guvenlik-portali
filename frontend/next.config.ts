@@ -15,6 +15,8 @@ const csp = [
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
+  // Spoken answers are played from blob: URLs created from the /api response.
+  "media-src 'self' blob:",
   "font-src 'self'",
   `connect-src 'self' ${issuerOrigin}${dev ? " ws:" : ""}`,
   "frame-ancestors 'none'",
@@ -28,7 +30,7 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "no-referrer" },
-  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=()" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self)" },
 ];
 
 const nextConfig: NextConfig = {
