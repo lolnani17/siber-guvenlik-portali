@@ -471,3 +471,11 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Rol kontrolü artık sağlayıcı aramasından önce: ses kapalıyken öğrenci olmayan çağıran 503 değil 403 alır. Sıra: 401 → 403 → 429 → 503 → içerik/sahiplik.
 - Ses yanıtları (`config`, `transcribe`, `speech`) `Cache-Control: no-store` döner; önceki `private, max-age=3600` kaldırıldı (taslak §5 önerisi).
 - Değişmeyen, A-B-C kararı bekleyen: kararlı hata kodları, model zaman aşımı, çok süreçli kota, isteğe bağlı ses kilidi (`requirements-voice.lock`, B'nin önerdiği gibi #31 merge sonrası).
+
+### Handoff — 2026-11-08 / Developer A — Ses klonuna hazırlık (motor seçilmedi)
+- Branch: `feature/voice-clone-ready`, `feature/voice-backend` (#31) üzerine; #31'e bağlı.
+- Eklenen: `backend/app/voice/consent.py` (yazılı rıza kaydı, her cevapta yeniden okunur), `backend/app/voice/clone.py` (`VoiceCloneEngine` arayüzü, `ClonedVoiceTTS`, motor kaydı boş), `backend/scripts/voice_dataset.py` (kayıt kalite kontrolü + eğitim seti), `docs/voice-clone.md` (kayıtlar gelince adım adım), testler.
+- Değişen: `backend/app/core/config.py` (`voice_clone_engine`, `voice_clone_consent_file`), `backend/app/main.py` (`clone` sağlayıcısı; rıza ya da motor yoksa ses hiç açılmaz), `.env.example`, `.gitignore` (`voice-data/`), `docs/decisions.md` (K22).
+- API ve sözleşme değişmedi; `voice_label` artık klon seste rıza kaydındaki adı taşır.
+- Doğrulama: tam backend paketi `272 passed`; kayıt aracı gerçek Piper sesi ve gerçek Whisper ile denendi (2 klip, metin + WAV). Hoca'nın kaydıyla denenmedi; eşikler ilk kayıtlarda ayarlanabilir.
+- Bekleyen (insan kararı): yazılı rıza, kayıtlar, motor seçimi (ücret/lisans/KVKK).
