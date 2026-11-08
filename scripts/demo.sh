@@ -15,7 +15,6 @@ cd "$(dirname "$0")/.."
 ENV_FILE=.env.demo
 LOGS=.demo-logs
 PY=backend/.venv/bin/python
-mkdir -p "$LOGS"
 
 step() { printf '\n==> %s\n' "$1"; }
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
@@ -34,22 +33,22 @@ wait_for() { # url, name, tries
   echo "backend/.venv missing: cd backend && python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'"
   exit 1
 }
+step "Preflight: isolated project, demo-only names, free loopback ports"
+"$PY" backend/scripts/demo_preflight.py plan --env-file "$ENV_FILE"
+
+# The plan validated the explicit project name before it is used by any Compose command.
+PROJECT=$(env_value DEMO_COMPOSE_PROJECT)
+compose() {
+  docker compose --project-name "$PROJECT" --env-file "$ENV_FILE" \
+    -f infra/docker-compose.yml -f infra/docker-compose.demo.yml "$@"
+}
 command -v npm >/dev/null || { echo "Node.js (>= 20.9) and npm are required for the web app"; exit 1; }
 
-PROJECT=$(env_value DEMO_COMPOSE_PROJECT)
-COMPOSE="docker compose --project-name $PROJECT --env-file $ENV_FILE -f infra/docker-compose.yml -f infra/docker-compose.demo.yml"
-
-step "Preflight: isolated project, demo-only names, free loopback ports"
-if [ -n "$($COMPOSE ps -q db 2>/dev/null)" ]; then
-  # A second run: this project's own containers hold the ports. `verify` below still checks
-  # that they are the isolated ones before anything is migrated or seeded.
-  echo "Demo containers of $PROJECT are already running; port check skipped."
-else
-  "$PY" backend/scripts/demo_preflight.py plan --env-file "$ENV_FILE"
-fi
+# No filesystem or Compose side effects occur until the explicit demo target passes plan.
+mkdir -p "$LOGS"
 
 step "Demo database and Keycloak"
-$COMPOSE up -d db keycloak
+compose up -d db keycloak
 ISSUER=$(env_value OIDC_ISSUER_URL)
 wait_for "$ISSUER/.well-known/openid-configuration" Keycloak 120
 "$PY" backend/scripts/demo_preflight.py verify --env-file "$ENV_FILE"
@@ -74,7 +73,7 @@ curl -fs -o /dev/null http://localhost:11434/api/embed \
 
 step "Demo accounts and demo course"
 with_env keycloak sh infra/keycloak/seed-demo-users.sh
-KEYCLOAK_CONTAINER=$($COMPOSE ps -q keycloak)
+KEYCLOAK_CONTAINER=$(compose ps -q keycloak)
 [ -n "$KEYCLOAK_CONTAINER" ] || { echo "The demo Keycloak container is not running."; exit 1; }
 # A Keycloak user's id is the token's sub; the portal links profiles and enrollments to it.
 # The admin password comes from the container's own environment, never from argv, and the
@@ -124,6 +123,6 @@ wait_for "http://localhost:$WEB_PORT" "Web app" 30
 
 echo
 echo "Ready: http://localhost:$WEB_PORT   (test_student / test_teacher, password = DEMO_USER_PASSWORD in $ENV_FILE)"
-echo "Logs: $LOGS/   Stop: Ctrl+C   Containers: $COMPOSE stop"
+echo "Logs: $LOGS/   Stop: Ctrl+C   Containers: docker compose --project-name $PROJECT --env-file $ENV_FILE -f infra/docker-compose.yml -f infra/docker-compose.demo.yml stop"
 command -v open >/dev/null && open "http://localhost:$WEB_PORT"
 wait

@@ -429,6 +429,31 @@ async def verify_running_target(target: DemoTarget) -> None:
     _verify_keycloak(target, kc)
 
 
+async def plan_target(target: DemoTarget) -> None:
+    """Validate before any Compose side effect; permit only a fully verified repeat run."""
+    _resolved_config(target)
+    services = _run(
+        _compose_prefix(target) + ["ps", "--all", "--format", "{{.Service}}"],
+        cwd=target.repo_root,
+    ).splitlines()
+    volume_name = f"{target.project}_postgres_data"
+    volumes = _run(
+        ["docker", "volume", "ls", "--format", "{{.Name}}"], cwd=target.repo_root,
+    ).splitlines()
+    matching_volumes = [name for name in volumes if name == volume_name]
+
+    if services:
+        expected = sorted(_SERVICES)
+        _require(sorted(services) == expected,
+                 "Existing demo Compose resources are partial or unexpected; refusing reuse.")
+        await verify_running_target(target)
+        return
+
+    _require(not matching_volumes,
+             "An unverified demo PostgreSQL volume already exists; refusing to reuse it.")
+    ensure_ports_free(target)
+
+
 def ensure_ports_free_for_app(target: DemoTarget) -> None:
     for port in (target.api_port, target.web_port):
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -466,10 +491,9 @@ def _load_target(env_file_arg: str, repo_root: Path) -> tuple[DemoTarget, dict[s
 
 async def _main_async(command: str, env_file_arg: str, repo_root: Path) -> None:
     target, values = _load_target(env_file_arg, repo_root)
-    _resolved_config(target)
     if command == "plan":
-        ensure_ports_free(target)
-        print("Demo target validated: isolated Compose project and loopback ports are available.")
+        await plan_target(target)
+        print("Demo target validated; new resources are clear or existing resources are verified.")
         return
 
     await verify_running_target(target)

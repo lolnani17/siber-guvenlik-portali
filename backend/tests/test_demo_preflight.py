@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from scripts.demo_preflight import (
     DemoTarget,
     _child_environment,
     make_target,
+    plan_target,
     validate_compose_config,
     validate_container,
     validate_issuer_document,
@@ -279,4 +281,92 @@ def test_a_volume_labelled_for_another_project_is_still_refused(tmp_path):
     foreign = {"com.docker.compose.project": "siber-guvenlik-portali"}
     with pytest.raises(DemoSafetyError, match="not owned by the demo Compose project"):
         validate_postgres_mount(with_volume_labels(_db_mounts(project), foreign), demo)
+
+
+def test_plan_validates_compose_config_before_inspecting_resources(tmp_path, monkeypatch):
+    demo = target(values(), tmp_path)
+    calls = []
+
+    def reject_config(_target):
+        calls.append("config")
+        raise DemoSafetyError("unsafe Compose project")
+
+    monkeypatch.setattr("scripts.demo_preflight._resolved_config", reject_config)
+    monkeypatch.setattr("scripts.demo_preflight._run", lambda *a, **k: calls.append("docker") or "")
+    with pytest.raises(DemoSafetyError, match="unsafe Compose project"):
+        asyncio.run(plan_target(demo))
+    assert calls == ["config"]
+
+
+def test_plan_rejects_partial_existing_resources_without_reuse(tmp_path, monkeypatch):
+    demo = target(values(), tmp_path)
+    monkeypatch.setattr("scripts.demo_preflight._resolved_config", lambda _target: {})
+    monkeypatch.setattr("scripts.demo_preflight._run", lambda *a, **k: "db\n")
+    monkeypatch.setattr("scripts.demo_preflight.verify_running_target", lambda _target: pytest.fail("partial resources must not be reused"))
+    with pytest.raises(DemoSafetyError, match="partial or unexpected"):
+        asyncio.run(plan_target(demo))
+
+
+def test_plan_allows_repeat_only_after_full_target_verification(tmp_path, monkeypatch):
+    demo = target(values(), tmp_path)
+    calls = []
+    monkeypatch.setattr("scripts.demo_preflight._resolved_config", lambda _target: {})
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        if "ps" in argv:
+            return "db\nkeycloak-db-setup\nkeycloak\n"
+        return f"{demo.project}_postgres_data\n"
+
+    async def verify(_target):
+        calls.append("verified")
+
+    monkeypatch.setattr("scripts.demo_preflight._run", run)
+    monkeypatch.setattr("scripts.demo_preflight.verify_running_target", verify)
+    monkeypatch.setattr("scripts.demo_preflight.ensure_ports_free", lambda _target: pytest.fail("repeat run must verify existing services"))
+    asyncio.run(plan_target(demo))
+    assert calls[-1] == "verified"
+
+
+def test_plan_refuses_orphaned_project_volume(tmp_path, monkeypatch):
+    demo = target(values(), tmp_path)
+    monkeypatch.setattr("scripts.demo_preflight._resolved_config", lambda _target: {})
+
+    def run(argv, **_kwargs):
+        return "" if "ps" in argv else f"{demo.project}_postgres_data\n"
+
+    monkeypatch.setattr("scripts.demo_preflight._run", run)
+    monkeypatch.setattr("scripts.demo_preflight.ensure_ports_free", lambda _target: pytest.fail("must reject orphan volume"))
+    with pytest.raises(DemoSafetyError, match="unverified demo PostgreSQL volume"):
+        asyncio.run(plan_target(demo))
+
+
+def test_demo_shell_orders_plan_before_compose_up_and_migration():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "scripts" / "demo.sh").read_text(encoding="utf-8")
+    assert "set -eu" in source
+    plan = source.index("demo_preflight.py plan --env-file")
+    project = source.index("PROJECT=$(env_value DEMO_COMPOSE_PROJECT)")
+    compose_up = source.index("compose up -d db keycloak")
+    verify = source.index("demo_preflight.py verify --env-file")
+    migrate = source.index("demo_preflight.py migrate --env-file")
+    assert plan < project < compose_up < verify < migrate
+    assert source.index("Node.js (>= 20.9)") > plan
+    assert 'if [ -n "$(compose ps' not in source
+    assert source.index('mkdir -p "$LOGS"') > plan
+
+
+def test_migration_does_not_run_when_preflight_verification_fails(tmp_path, monkeypatch):
+    demo = target(values(), tmp_path)
+    monkeypatch.setattr("scripts.demo_preflight._load_target", lambda *_args: (demo, values()))
+
+    async def reject(_target):
+        raise DemoSafetyError("verification failed")
+
+    monkeypatch.setattr("scripts.demo_preflight.verify_running_target", reject)
+    monkeypatch.setattr("scripts.demo_preflight.subprocess.run", lambda *a, **k: pytest.fail("migration must not run"))
+    from scripts.demo_preflight import _main_async
+
+    with pytest.raises(DemoSafetyError, match="verification failed"):
+        asyncio.run(_main_async("migrate", ".env.demo", tmp_path))
 
