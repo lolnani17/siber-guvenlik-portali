@@ -521,3 +521,11 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Denendi: Developer A makinesinde `flash`, `flash-lite`, yerel `gemma3:4b` ve `bge-m3`'ün dördü de "çalışıyor".
 - Windows: B'nin #39 kaydında düşen üç `demo_env` testi düzeltildi; testlerde Unix yol varsayımı kalmadı, sembolik bağ izni yoksa ilgili test atlanıyor. `demo_env.py` artık Windows'un gerektirdiği `SYSTEMROOT`, `TEMP`, `USERPROFILE` gibi değişkenleri de alt sürece aktarıyor; aksi halde Python Windows'ta başlamazdı. Windows'ta çalıştırılmadı; B'nin doğrulaması gerekiyor.
 - API, sözleşme, migration değişmedi.
+
+#### Action Required (Developer A'dan): Developer A / B / C — Gemini anahtarı
+Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
+1. https://aistudio.google.com/apikey adresinden kendi anahtarını alın. Ortak anahtar kullanılmaz.
+2. Repo kökündeki `.env` dosyasına (sınıf demosu için `.env.demo`) `LLM_API_KEY=...` yazın. İki dosya da Git'te yok sayılır.
+3. Deneyin: `cd backend && .venv/bin/python scripts/check_llm.py` (Windows: `.venv\Scripts\python scripts\check_llm.py`; demo için `--env-file ../.env.demo`). Birincil model "çalışıyor" yazmalı. Komut anahtarı ya da sağlayıcının hata metnini göstermez.
+4. Anahtarı mesajla, PR'da, Git'te ya da ekran görüntüsünde paylaşmayın. Sızdığından şüphelenirseniz AI Studio'da silip yenisini alın.
+5. Ücretsiz katmanda `gemini-3.5-flash` günde yaklaşık 20 istek; dolunca cevaplar `flash-lite`'tan gelir. Gerçek öğrenci verisi göndermeden önce kurumun KVKK onayı gerekir.
