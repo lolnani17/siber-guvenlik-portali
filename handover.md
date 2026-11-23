@@ -514,3 +514,18 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Değiştirilen B kapsamı: `scripts/demo.sh`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `.gitignore`, `docs/decisions.md`, bu kayıtla `handover.md`.
 - Doğrulama: demo/preflight/seeder odaklı testler `33 passed, 1 skipped` (tek skip izole `COURSE_TEST_DATABASE_URL` isteyen seeder entegrasyon testi). Tam backend `164 passed, 97 skipped, 3 failed`; DB gerektiren testler izole DB sağlanmadığı için atlandı. Üç mevcut `demo_env` testi Windows PATH/Unix yol/symlink ortam varsayımları nedeniyle başarısız; bu dosyalar bu değişiklikte düzenlenmedi. `bash -n scripts/demo.sh`, `compileall` ve `git diff --check` başarılı. Geliştirme DB'si, Keycloak ve Docker volume'ları kullanılmadı; `demo.sh`, migration ve seeder çalıştırılmadı.
 - Bekleyen: Linux CI'da yeni branch doğrulanmalı. Bu branch yalnız PR #32 tabanına PR olarak açılmalı; `main`'e doğrudan merge edilmemeli.
+
+### Handoff — 2026-11-08 / Developer A — Gemini anahtarı bağlantı kontrolü, `demo_env` Windows uyumu
+- Branch: `feature/llm-key-check`, güncel `main` tabanlı.
+- Eklenen: `backend/scripts/check_llm.py`. `.env` ya da `--env-file ../.env.demo` ile her modeli (birincil, yedekler, arama) küçük bir istekle dener ve durum yazar: çalışıyor, anahtar yok, anahtar geçersiz, kota, model yok, ulaşılamıyor, süre doldu. Anahtarı ve sağlayıcının hata metnini hiç basmaz; Gemini hataları anahtarlı URL'yi içerebilir. README'ye "Gemini anahtarını bağlama" adımları eklendi.
+- Denendi: Developer A makinesinde `flash`, `flash-lite`, yerel `gemma3:4b` ve `bge-m3`'ün dördü de "çalışıyor".
+- Windows: B'nin #39 kaydında düşen üç `demo_env` testi düzeltildi; testlerde Unix yol varsayımı kalmadı, sembolik bağ izni yoksa ilgili test atlanıyor. `demo_env.py` artık Windows'un gerektirdiği `SYSTEMROOT`, `TEMP`, `USERPROFILE` gibi değişkenleri de alt sürece aktarıyor; aksi halde Python Windows'ta başlamazdı. Windows'ta çalıştırılmadı; B'nin doğrulaması gerekiyor.
+- API, sözleşme, migration değişmedi.
+
+#### Action Required (Developer A'dan): Developer A / B / C — Gemini anahtarı
+Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
+1. https://aistudio.google.com/apikey adresinden kendi anahtarını alın. Ortak anahtar kullanılmaz.
+2. Repo kökündeki `.env` dosyasına (sınıf demosu için `.env.demo`) `LLM_API_KEY=...` yazın. İki dosya da Git'te yok sayılır.
+3. Deneyin: `cd backend && .venv/bin/python scripts/check_llm.py` (Windows: `.venv\Scripts\python scripts\check_llm.py`; demo için `--env-file ../.env.demo`). Birincil model "çalışıyor" yazmalı. Komut anahtarı ya da sağlayıcının hata metnini göstermez.
+4. Anahtarı mesajla, PR'da, Git'te ya da ekran görüntüsünde paylaşmayın. Sızdığından şüphelenirseniz AI Studio'da silip yenisini alın.
+5. Ücretsiz katmanda `gemini-3.5-flash` günde yaklaşık 20 istek; dolunca cevaplar `flash-lite`'tan gelir. Gerçek öğrenci verisi göndermeden önce kurumun KVKK onayı gerekir.
