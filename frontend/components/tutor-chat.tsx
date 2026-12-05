@@ -26,8 +26,10 @@ import {
   type TutorMessage,
   type TutorMode,
 } from "@/lib/tutor";
+import { type VoiceConfig, voiceConfig } from "@/lib/voice";
 import { Icon } from "@/components/icons";
 import { Notice, textLink } from "@/components/shell";
+import { ListenButton, MicButton } from "@/components/voice-controls";
 
 /** A message as shown on screen: persisted ones plus the student's in-flight turn. */
 type ChatItem = TutorMessage & {
@@ -35,10 +37,10 @@ type ChatItem = TutorMessage & {
   retry?: { requestId: string; mode: TutorMode; content: string; conversationId: string };
   localError?: string;
   localErrorCode?: string;
-  /** Epoch ms from the server's Retry-After; the retry stays disabled until then. */
-  retryAt?: number;
   /** Server ID of an answer delivered in this tab (its `id` stays the placeholder React key). */
   serverId?: string;
+  /** Epoch ms from the server's Retry-After; the retry stays disabled until then. */
+  retryAt?: number;
 };
 
 const SUGGESTIONS: { mode: TutorMode; text: string }[] = [
@@ -107,10 +109,12 @@ function AssistantMessage({
   message,
   onRetry,
   onRate,
+  listen,
 }: {
   message: ChatItem;
   onRetry?: () => void;
   onRate?: (rating: -1 | 1 | null) => void;
+  listen?: React.ReactNode;
 }) {
   const sources = message.citations ?? [];
   if (message.status === "pending") {
@@ -183,6 +187,7 @@ function AssistantMessage({
           ))}
         </ol>
       )}
+      {listen}
       {onRate && <Rating value={message.feedback ?? null} onRate={onRate} />}
     </div>
   );
@@ -209,6 +214,12 @@ export function TutorChat({
   const [showThreads, setShowThreads] = useState(false);
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [voice, setVoice] = useState<VoiceConfig | null>(null);
+  // Voice conversation: spoken questions are sent right away and answers are read aloud.
+  // Text stays on screen either way, and typing keeps working in the same conversation.
+  const [voiceChat, setVoiceChat] = useState(false);
+  const voiceChatRef = useRef(false);
+  const [autoPlayId, setAutoPlayId] = useState<string | null>(null);
   const busyRef = useRef(false); // state lags a render behind; a double Enter must not send twice
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -219,6 +230,10 @@ export function TutorChat({
     },
     [handleAuthError],
   );
+
+  useEffect(() => {
+    voiceConfig(token()).then(setVoice).catch(handleAuthError);
+  }, [token, handleAuthError]);
 
   useEffect(() => {
     listConversations(token(), courseId)
@@ -278,6 +293,7 @@ export function TutorChat({
         // Only a failure the backend marked retryable may be resent, with the same request ID.
         const again = answer.status === "failed" && answer.retryable ? retry : undefined;
         patch(placeholderId, { ...answer, id: placeholderId, serverId: answer.id, retry: again });
+        if (voiceChatRef.current && answer.status === "completed") setAutoPlayId(answer.id);
       } catch (error) {
         patch(placeholderId, {
           status: "failed",
@@ -446,6 +462,17 @@ export function TutorChat({
                           }
                         : undefined
                     }
+                    listen={
+                      voice?.speech_output && m.status === "completed" && m.content ? (
+                        <ListenButton
+                          messageId={m.serverId ?? m.id}
+                          token={token}
+                          voiceLabel={voice.voice_label ?? "Yapay ses"}
+                          autoPlay={!!autoPlayId && (m.serverId ?? m.id) === autoPlayId}
+                          onAuthError={handleAuthError}
+                        />
+                      ) : null
+                    }
                   />
                 </div>
               ),
@@ -463,6 +490,7 @@ export function TutorChat({
         >
           <div className="mx-auto max-w-[640px]">
             <div className="rounded-[10px] border border-border-strong bg-surface p-3 focus-within:border-accent">
+              <div className="flex flex-wrap items-center gap-1.5">
               <div role="radiogroup" aria-label="İstek türü" className="flex gap-1.5">
                 {MODES.map((m) => (
                   <button
@@ -478,6 +506,24 @@ export function TutorChat({
                     {m.label}
                   </button>
                 ))}
+              </div>
+              {voice?.speech_input && voice.speech_output && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={voiceChat}
+                  onClick={() => {
+                    voiceChatRef.current = !voiceChat;
+                    setVoiceChat(!voiceChat);
+                  }}
+                  title="Açıkken sesli sorun hemen gönderilir; cevap hem yazılı gösterilir hem sesli okunur."
+                  className={`ml-auto rounded-md px-3 py-1.5 text-sm font-semibold ${
+                    voiceChat ? "bg-accent-soft text-accent" : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  {voiceChat ? "Sesli sohbet açık" : "Sesli sohbet"}
+                </button>
+              )}
               </div>
               <div className="mt-2 flex items-end gap-2">
                 <textarea
@@ -495,6 +541,17 @@ export function TutorChat({
                   aria-label="Mesaj"
                   className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none placeholder:text-muted"
                 />
+                {voice?.speech_input && (
+                  <MicButton
+                    token={token}
+                    disabled={busy}
+                    onText={(text) =>
+                      voiceChat ? void send(text) : setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))
+                    }
+                    onError={setBanner}
+                    onAuthError={handleAuthError}
+                  />
+                )}
                 <button
                   type="submit"
                   disabled={busy || !draft.trim()}
