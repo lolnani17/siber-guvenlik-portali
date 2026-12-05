@@ -5,6 +5,7 @@ from app.courses.router import router as courses_router
 from app.health.router import router as health_router
 from app.users.router import router as users_router
 from app.tutor_api.router import router as tutor_router
+from app.twin.router import router as twin_router
 from app.voice.router import router as voice_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -14,3 +15,4 @@ api_router.include_router(health_router)
 api_router.include_router(users_router)
 api_router.include_router(tutor_router)
 api_router.include_router(voice_router)
+api_router.include_router(twin_router)

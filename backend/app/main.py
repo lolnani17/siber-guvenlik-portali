@@ -57,6 +57,15 @@ def create_app() -> FastAPI:
         application.state.text_to_speech = PiperTTS(
             settings.voice_piper_model, settings.voice_espeak_data_dir
         )
+    if settings.twin_provider != "none":
+        from app.twin.ports import TwinUnavailable
+        from app.twin.setup import build_talking_head
+
+        try:
+            application.state.talking_head = build_talking_head(settings)
+        except TwinUnavailable as exc:
+            # No consent, engine or portrait: offer no avatar rather than a wrong or unlabelled one.
+            logger.warning("twin_disabled", reason=str(exc))
 
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):

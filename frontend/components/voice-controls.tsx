@@ -5,7 +5,7 @@ import { errorWithWait, formatWait, retryAllowedAt } from "@/lib/tutor";
 import { MAX_RECORDING_MS, speech, transcribe } from "@/lib/voice";
 
 /** Milliseconds left on a server Retry-After, re-rendered every second while waiting. */
-function useCountdown(): [number, (until: number | null) => void] {
+export function useCountdown(): [number, (until: number | null) => void] {
   const [clock, setClock] = useState<{ until: number; now: number } | null>(null);
   const waiting = clock !== null && clock.now < clock.until;
   useEffect(() => {

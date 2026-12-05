@@ -1,0 +1,333 @@
+"""The talking avatar: consent first, then role, limit, configuration and ownership."""
+
+import asyncio
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth.deps import current_user
+from app.auth.schemas import CurrentUser
+from app.core.config import Settings
+from app.main import app
+from app.twin import router as twin_router
+from app.twin.consented import ConsentedTalkingHead, video_label
+from app.twin.ports import TwinUnavailable, TwinVideo
+from app.twin.sadtalker import SadTalkerEngine, SadTalkerOptions
+from app.twin.setup import build_talking_head
+from app.voice.ports import SpeechAudio
+
+# DB-backed fixtures from the tutor API tests (skip without COURSE_TEST_DATABASE_URL).
+from tests.test_tutor_api import FakeProvider, tutor_db, tutor_scenario  # noqa: F401
+
+TODAY = date(2026, 12, 1)
+SPEECH = SpeechAudio(data=b"RIFF....WAVE", media_type="audio/wav")
+
+
+def _consent(path: Path, **overrides) -> Path:
+    record = {
+        "speaker": "Şeref Hoca",
+        "signed_on": "2026-11-20",
+        "document_ref": "İmzalı rıza formu, arşiv no 12",
+        "scopes": ["tutor_answers", "twin_video"],
+        "expires_on": "2027-06-30",
+        "withdrawn_on": None,
+    }
+    record.update(overrides)
+    path.write_text(json.dumps(record), "utf-8")
+    return path
+
+
+class FakeEngine:
+    def __init__(self):
+        self.calls = []
+
+    async def render(self, speech):
+        self.calls.append(speech)
+        return TwinVideo(data=b"MP4", media_type="video/mp4")
+
+
+# --- consent -------------------------------------------------------------------------------
+
+
+def test_voice_consent_alone_does_not_allow_the_face(tmp_path):
+    consent = _consent(tmp_path / "c.json", scopes=["tutor_answers"])
+    with pytest.raises(TwinUnavailable):
+        ConsentedTalkingHead(FakeEngine(), consent, today=lambda: TODAY)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"withdrawn_on": "2026-11-30"}, {"expires_on": "2026-11-30"}, {"signed_on": "2026-12-02"}],
+)
+def test_withdrawn_expired_or_future_consent_starts_nothing(tmp_path, overrides):
+    consent = _consent(tmp_path / "c.json", **overrides)
+    with pytest.raises(TwinUnavailable):
+        ConsentedTalkingHead(FakeEngine(), consent, today=lambda: TODAY)
+
+
+def test_missing_consent_file_starts_nothing(tmp_path):
+    with pytest.raises(TwinUnavailable):
+        ConsentedTalkingHead(FakeEngine(), tmp_path / "none.json", today=lambda: TODAY)
+
+
+def test_withdrawal_stops_the_next_video_without_a_restart(tmp_path):
+    consent = _consent(tmp_path / "c.json")
+    engine = FakeEngine()
+    head = ConsentedTalkingHead(engine, consent, today=lambda: TODAY)
+    assert asyncio.run(head.render(SPEECH)).data == b"MP4"
+    _consent(consent, withdrawn_on="2026-12-01")
+    with pytest.raises(TwinUnavailable):
+        asyncio.run(head.render(SPEECH))
+    assert len(engine.calls) == 1  # the engine never saw the second request
+
+
+def test_label_names_the_professor_and_says_it_is_generated(tmp_path):
+    head = ConsentedTalkingHead(FakeEngine(), _consent(tmp_path / "c.json"), today=lambda: TODAY)
+    assert head.video_label == video_label("Şeref Hoca")
+    assert "Şeref Hoca" in head.video_label and "yapay zekâ" in head.video_label
+    assert "onaylanmamıştır" in head.video_label
+
+
+# --- start-up settings ---------------------------------------------------------------------
+
+
+def test_missing_settings_are_named():
+    settings = Settings(_env_file=None, twin_provider="sadtalker")
+    with pytest.raises(TwinUnavailable) as exc:
+        build_talking_head(settings)
+    for name in ("TWIN_CONSENT_FILE", "TWIN_SOURCE_IMAGE", "TWIN_SADTALKER_DIR"):
+        assert name in str(exc.value)
+
+
+def test_unknown_provider_is_refused():
+    with pytest.raises(TwinUnavailable):
+        build_talking_head(Settings(_env_file=None, twin_provider="musetalk"))
+
+
+def test_consent_is_checked_before_the_engine_is_looked_at(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        twin_provider="sadtalker",
+        twin_consent_file=str(_consent(tmp_path / "c.json", scopes=["tutor_answers"])),
+        twin_source_image=str(tmp_path / "missing.jpg"),
+        twin_sadtalker_dir=str(tmp_path / "missing"),
+        twin_sadtalker_python=str(tmp_path / "missing-python"),
+    )
+    with pytest.raises(TwinUnavailable) as exc:
+        build_talking_head(settings)
+    assert "consent" in str(exc.value).lower()
+
+
+# --- SadTalker engine (a stand-in inference.py, run as a real process) ---------------------
+
+FAKE_INFERENCE = """
+import argparse, pathlib, sys
+p = argparse.ArgumentParser()
+for a in ("--driven_audio", "--source_image", "--result_dir", "--size", "--preprocess", "--enhancer"):
+    p.add_argument(a)
+p.add_argument("--still", action="store_true")
+args = p.parse_args()
+if "{mode}" == "fail":
+    sys.stderr.write("CUDA out of memory"); sys.exit(1)
+if "{mode}" == "slow":
+    import time; time.sleep(5)
+out = pathlib.Path(args.result_dir); out.mkdir(parents=True)
+(out / "2026_12_06_10.00.00").mkdir()  # SadTalker's working folder sits next to the video
+if "{mode}" != "novideo":
+    audio = pathlib.Path(args.driven_audio).read_bytes()
+    flags = f"{{args.size}}|{{args.preprocess}}|{{args.still}}|{{args.enhancer}}"
+    (out / "2026_12_06_10.00.00.mp4").write_bytes(b"MP4:" + audio + b":" + flags.encode())
+"""
+
+
+def _engine(tmp_path, mode="ok", **options):
+    repo = tmp_path / "SadTalker"
+    repo.mkdir()
+    (repo / "inference.py").write_text(FAKE_INFERENCE.format(mode=mode), "utf-8")
+    portrait = tmp_path / "hoca.jpg"
+    portrait.write_bytes(b"JPEG")
+    return SadTalkerEngine(
+        SadTalkerOptions(python=Path(sys.executable), repo_dir=repo, source_image=portrait, **options)
+    )
+
+
+def test_engine_renders_the_audio_into_an_mp4(tmp_path):
+    video = asyncio.run(_engine(tmp_path).render(SPEECH))
+    assert video.media_type == "video/mp4"
+    assert video.data == b"MP4:RIFF....WAVE:256|full|True|gfpgan"
+
+
+def test_engine_passes_the_configured_quality_flags(tmp_path):
+    engine = _engine(tmp_path, size=512, preprocess="crop", still=False, enhancer=None)
+    assert asyncio.run(engine.render(SPEECH)).data.endswith(b":512|crop|False|None")
+
+
+@pytest.mark.parametrize("mode", ["fail", "novideo"])
+def test_engine_failures_become_twin_unavailable(tmp_path, mode):
+    with pytest.raises(TwinUnavailable):
+        asyncio.run(_engine(tmp_path, mode=mode).render(SPEECH))
+
+
+def test_engine_gives_up_after_the_timeout(tmp_path):
+    with pytest.raises(TwinUnavailable, match="too long"):
+        asyncio.run(_engine(tmp_path, mode="slow", timeout_seconds=0.5).render(SPEECH))
+
+
+def test_engine_refuses_to_start_without_its_files(tmp_path):
+    options = SadTalkerOptions(
+        python=Path(sys.executable), repo_dir=tmp_path, source_image=tmp_path / "x.jpg"
+    )
+    with pytest.raises(TwinUnavailable, match="inference.py"):
+        SadTalkerEngine(options)
+
+
+# --- routes --------------------------------------------------------------------------------
+
+
+class FakeHead:
+    video_label = video_label("Şeref Hoca")
+
+    def __init__(self):
+        self.calls = []
+
+    async def render(self, speech):
+        self.calls.append(speech)
+        return TwinVideo(data=b"MP4", media_type="video/mp4")
+
+
+class FakeTTS:
+    voice_label = "Genel Türkçe yapay ses (Hoca'nın sesi değildir)"
+
+    def __init__(self):
+        self.texts = []
+
+    async def synthesize(self, text):
+        self.texts.append(text)
+        return SPEECH
+
+
+def _as(roles):
+    user = CurrentUser(sub=f"twin-{uuid4()}", roles=frozenset(roles))
+    app.dependency_overrides[current_user] = lambda: user
+
+
+@pytest.fixture
+def configured():
+    head, tts = FakeHead(), FakeTTS()
+    app.state.talking_head, app.state.text_to_speech = head, tts
+    try:
+        yield head, tts
+    finally:
+        del app.state.talking_head, app.state.text_to_speech
+        app.dependency_overrides.pop(current_user, None)
+
+
+def test_config_gives_the_ui_both_labels(configured):
+    _as({"student"})
+    with TestClient(app) as client:
+        response = client.get("/api/v1/twin/config")
+    assert response.json() == {
+        "video_output": True,
+        "video_label": FakeHead.video_label,
+        "voice_label": FakeTTS.voice_label,
+    }
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/v1/twin/config", f"/api/v1/twin/messages/{uuid4()}/video"]
+)
+def test_role_is_checked_before_a_disabled_avatar_answers(path):
+    assert not hasattr(app.state, "talking_head")
+    _as({"teacher"})
+    try:
+        with TestClient(app) as client:
+            assert client.get(path).status_code == 403
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+def test_unconfigured_avatar_is_503_and_config_says_off():
+    _as({"student"})
+    try:
+        with TestClient(app) as client:
+            assert client.get(f"/api/v1/twin/messages/{uuid4()}/video").status_code == 503
+            assert client.get("/api/v1/twin/config").json()["video_output"] is False
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+
+
+def test_avatar_without_a_voice_is_off(configured):
+    del app.state.text_to_speech
+    app.state.text_to_speech = None
+    _as({"student"})
+    with TestClient(app) as client:
+        assert client.get("/api/v1/twin/config").json()["video_output"] is False
+        assert client.get(f"/api/v1/twin/messages/{uuid4()}/video").status_code == 503
+
+
+def test_avatar_answers_429_with_retry_after_over_the_limit(monkeypatch):
+    monkeypatch.setattr(twin_router, "_limiter", twin_router.VoiceRateLimiter())
+    _as({"student"})
+    app.dependency_overrides[twin_router.get_settings] = lambda: Settings(
+        _env_file=None, twin_requests_per_minute=1
+    )
+    try:
+        with TestClient(app) as client:
+            path = f"/api/v1/twin/messages/{uuid4()}/video"
+            first = client.get(path)  # 503 (avatar off) still counts: the limit comes first
+            second = client.get(path)
+    finally:
+        app.dependency_overrides.pop(twin_router.get_settings, None)
+        app.dependency_overrides.pop(current_user, None)
+    assert first.status_code == 503
+    assert second.status_code == 429 and int(second.headers["Retry-After"]) >= 1
+
+
+def test_long_answers_are_cut_at_a_sentence_end():
+    text = "Birinci cümle burada. İkinci cümle de burada. Üçüncü cümle çok daha uzun bir cümle."
+    clipped, truncated = twin_router._clip(text, 50)
+    assert truncated and clipped == "Birinci cümle burada. İkinci cümle de burada."
+    assert twin_router._clip("Kısa.", 50) == ("Kısa.", False)
+
+
+def test_video_shows_only_the_callers_own_completed_answer(tutor_scenario, monkeypatch):  # noqa: F811
+    from app.tutor_api.ports import TutorGenerationResult
+
+    class Cited(FakeProvider):
+        async def generate(self, request):
+            return TutorGenerationResult(
+                answer="### Başlık\nGüvenlik duvarı [1] trafiği süzer.", source_found=False
+            )
+
+    monkeypatch.setattr(twin_router, "_limiter", twin_router.VoiceRateLimiter())
+    head, tts = FakeHead(), FakeTTS()
+    app.state.talking_head, app.state.text_to_speech = head, tts
+    try:
+        with tutor_scenario.as_user(provider=Cited()) as client:
+            conversation = client.post(
+                "/api/v1/tutor/conversations", json={"course_id": str(tutor_scenario.course_id)}
+            ).json()
+            sent = client.post(
+                f"/api/v1/tutor/conversations/{conversation['id']}/messages",
+                json={"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Firewall?"},
+            ).json()
+            answer_id = sent["assistant_message"]["id"]
+            own = client.get(f"/api/v1/twin/messages/{answer_id}/video")
+            not_an_answer = client.get(f"/api/v1/twin/messages/{sent['user_message']['id']}/video")
+        with tutor_scenario.as_user(tutor_scenario.other) as client:
+            foreign = client.get(f"/api/v1/twin/messages/{answer_id}/video")
+    finally:
+        del app.state.talking_head, app.state.text_to_speech
+
+    assert own.status_code == 200 and own.headers["content-type"] == "video/mp4"
+    assert own.headers["Cache-Control"] == "no-store"
+    assert own.headers["X-Twin-Truncated"] == "false"
+    assert tts.texts == ["Başlık. Güvenlik duvarı trafiği süzer."]  # citations never spoken
+    assert len(head.calls) == 1
+    assert not_an_answer.status_code == foreign.status_code == 404

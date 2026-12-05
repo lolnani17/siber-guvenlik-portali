@@ -16,3 +16,4 @@ dist/
 .playwright-mcp/
 backend/models/
 voice-data/
+twin-data/

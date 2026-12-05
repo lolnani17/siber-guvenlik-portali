@@ -74,6 +74,21 @@ class Settings(BaseSettings):
     voice_max_seconds: float = 60.0
     voice_requests_per_minute: int = 20  # per student, transcribing and speaking together
 
+    # Talking avatar (digital twin stage 3b, app/twin/, docs/twin-avatar.md). Needs a CUDA GPU,
+    # the voice output above and the professor's consent record with the "twin_video" scope.
+    twin_provider: str = "none"  # none | sadtalker
+    twin_consent_file: str | None = None  # same record as the cloned voice is fine
+    twin_source_image: str | None = None  # the professor's portrait, kept outside Git
+    twin_sadtalker_dir: str | None = None
+    twin_sadtalker_python: str | None = None
+    twin_sadtalker_size: int = 256
+    twin_sadtalker_preprocess: str = "full"
+    twin_sadtalker_still: bool = True
+    twin_sadtalker_enhancer: str | None = "gfpgan"
+    twin_render_timeout_seconds: float = 300.0
+    twin_max_chars: int = 600  # longer answers are cut at a sentence end before rendering
+    twin_requests_per_minute: int = 2  # per student; one GPU renders one video at a time
+
     # Retrieval
     rag_top_k: int = 6
     rag_min_similarity: float = 0.33
