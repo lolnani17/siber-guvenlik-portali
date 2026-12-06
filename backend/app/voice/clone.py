@@ -1,9 +1,9 @@
 """The professor's cloned voice behind the TextToSpeech port.
 
-No engine is chosen yet (ElevenLabs, XTTS, F5-TTS... is a cost, licence and KVKK decision).
-An engine only has to implement VoiceCloneEngine and be registered in ENGINES; consent,
-labelling and the routes stay as they are. Until then VOICE_TTS_PROVIDER=clone refuses to
-start the voice, and the generic Piper voice remains the only one.
+Choosing an engine is a cost, licence and KVKK decision. Developer A chose XTTS-v2 on
+2026-12-06 (local GPU, Turkish, non-commercial licence): app/voice/xtts.py. Another engine only
+has to implement VoiceCloneEngine and be registered in ENGINES; consent, labelling and the
+routes stay as they are. An unknown engine name keeps the cloned voice off.
 """
 
 from collections.abc import Callable
@@ -21,8 +21,15 @@ class VoiceCloneEngine(Protocol):
     async def synthesize(self, text: str) -> SpeechAudio: ...
 
 
-# name -> factory(settings_dict). Empty until an engine is chosen.
-ENGINES: dict[str, Callable[[dict[str, str | None]], VoiceCloneEngine]] = {}
+def _xtts(options: dict[str, str | None]) -> VoiceCloneEngine:
+    # Imported on use, so the default install never loads the engine module.
+    from app.voice.xtts import build_xtts
+
+    return build_xtts(options)
+
+
+# name -> factory(settings_dict).
+ENGINES: dict[str, Callable[[dict[str, str | None]], VoiceCloneEngine]] = {"xtts": _xtts}
 
 
 def voice_label(speaker: str) -> str:

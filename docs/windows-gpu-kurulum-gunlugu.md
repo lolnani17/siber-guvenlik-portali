@@ -220,3 +220,17 @@ Yeni kodla: backend **362 passed** (izole test DB ile, atlanan yok), frontend **
   `python.exe` aracı süreç), sonraki istek yeni süreçle çalışıyor, `close()` ve zorla kapatılan
   backend sonrası sahipsiz süreç kalmıyor. Backend 369 passed.
 - `.env`: `TWIN_MAX_CHARS=300` (ekip varsayılanı), `TWIN_SADTALKER_WORKER=true`.
+
+**2026-12-06 gece — Hoca'nın sesi (XTTS-v2).** Developer A, avatarın Piper'ın genel sesiyle
+değil Hoca'nın sesiyle konuşmasını istedi; motor olarak XTTS-v2 (yerel) seçildi.
+
+- `C:\twin\xtts` (Python 3.11, torch 2.5.1 cu121, coqui-tts 0.25.3). Kurulumda `spacy`'nin
+  istediği `click` eksik kaldı, ayrıca kuruldu. Model ~1,8 GB, `%LOCALAPPDATA%\tts` altında.
+- Referans: `voice-data/kayitlar/hoca-ornek-01.ogg` (98 sn) → mono 22 kHz, sessizlik kırpılmış,
+  ses seviyesi dengelenmiş `voice-data/referans/hoca.wav` (96 sn). Whisper: tek konuşmacı,
+  akıcı Türkçe.
+- Deneme: 8,9 sn ses 4,2 sn'de (yüklü modelle). Whisper ile anlaşılırlık iyi; bir teknik
+  terim yanlış duyuldu.
+- `.env`: `VOICE_TTS_PROVIDER=clone`, `VOICE_CLONE_ENGINE=xtts`, `VOICE_XTTS_*`. Backend
+  açılışta iki işçiyi de (XTTS, SadTalker) başlatıyor; boşta GPU 3,85 GB.
+- Yedek sunum videosu Hoca'nın sesiyle yeniden üretildi (Git dışında).

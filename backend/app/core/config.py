@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     # Cloned voice (app/voice/clone.py): an engine name and the professor's consent record.
     voice_clone_engine: str | None = None
     voice_clone_consent_file: str | None = None
+    # VOICE_CLONE_ENGINE=xtts (app/voice/xtts.py): its own Python and the professor's recordings
+    # (one WAV, several separated by ';', or a folder), kept outside Git.
+    voice_xtts_python: str | None = None
+    voice_xtts_reference: str | None = None
+    voice_xtts_timeout_seconds: float = 120.0
     voice_whisper_model: str = "small"
     voice_piper_model: str = "models/piper/tr_TR-dfki-medium.onnx"
     voice_espeak_data_dir: str | None = None  # see app/voice/local.py PiperTTS
