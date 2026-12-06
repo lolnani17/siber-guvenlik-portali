@@ -6,6 +6,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import structlog
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +30,183 @@ from app.quizzes.schemas import (
     PracticeQuizRead,
 )
 from app.users.service import get_or_create_user
+
+logger = structlog.get_logger(__name__)
+_GENERATED_FIELDS = {
+    "questions", "prompt", "options", "id", "text", "correct_option_id",
+    "explanation", "topic", "difficulty", "sources", "document_id",
+    "chunk_id", "evidence_quote",
+}
+
+
+def _generated_quiz_response_format(question_count: int, chunks: list) -> dict:
+    """Gemini/LiteLLM structured-output schema; Pydantic remains authoritative."""
+    document_ids = sorted({str(chunk.document_id) for chunk in chunks})
+    chunk_ids = sorted({str(chunk.chunk_id) for chunk in chunks})
+    source = {
+        "type": "object",
+        "properties": {
+            "document_id": {"type": "string", "enum": document_ids},
+            "chunk_id": {"type": "string", "enum": chunk_ids},
+            "evidence_quote": {"type": "string"},
+        },
+        "required": ["document_id", "chunk_id", "evidence_quote"],
+    }
+    option = {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
+        "required": ["id", "text"],
+    }
+    question = {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string"},
+            "options": {"type": "array", "items": option, "minItems": 4, "maxItems": 4},
+            "correct_option_id": {"type": "string"},
+            "explanation": {"type": "string"},
+            "topic": {"type": "string"},
+            "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+            "sources": {"type": "array", "items": source, "minItems": 1, "maxItems": 5},
+        },
+        "required": [
+            "prompt", "options", "correct_option_id", "explanation", "topic", "difficulty", "sources"
+        ],
+    }
+    return {
+        "type": "json_object",
+        "response_schema": {
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "items": question,
+                    "minItems": question_count,
+                    "maxItems": question_count,
+                }
+            },
+            "required": ["questions"],
+        },
+    }
+
+
+def _json_payload(response_text: str) -> str:
+    """Accept raw JSON or one complete JSON fence; never extract/repair prose."""
+    stripped = response_text.strip()
+    match = re.fullmatch(r"```json[ \t]*\r?\n(?P<payload>.*?)\r?\n```", stripped, flags=re.IGNORECASE | re.DOTALL)
+    return match.group("payload").strip() if match else stripped
+
+
+def _safe_validation_path(location: tuple[object, ...]) -> tuple[str, int | None]:
+    parts: list[str] = []
+    question_index: int | None = None
+    for part in location:
+        if isinstance(part, int):
+            if question_index is None:
+                question_index = part
+            parts.append("index")
+        elif isinstance(part, str) and part in _GENERATED_FIELDS:
+            parts.append(part)
+        else:
+            parts.append("other")
+    return ".".join(parts) or "root", question_index
+
+
+def _validate_generated_response(
+    response_text: object,
+    *,
+    question_count: int,
+    topic: str,
+    difficulty: PracticeDifficulty,
+    chunks: list,
+    actual: dict,
+    provider_model: str | None = None,
+    finish_reason: str | None = None,
+) -> list:
+    """Validate model output and emit diagnostics without recording its contents."""
+    def reject(stage: str, category: str, **safe_fields: object) -> None:
+        logger.warning("practice_quiz_validation_failed", stage=stage, category=category, **safe_fields)
+        raise ValueError("Generated quiz validation failed.")
+
+    safe_model = provider_model if isinstance(provider_model, str) and re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", provider_model) else None
+    safe_finish = finish_reason if isinstance(finish_reason, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", finish_reason) else None
+    if not isinstance(response_text, str):
+        reject("response_extraction", "response_text_missing", actual_type=type(response_text).__name__)
+
+    payload = _json_payload(response_text)
+    if not payload:
+        reject(
+            "json_parsing", "empty_response", response_length=len(response_text), empty=True,
+            provider_model=safe_model, finish_reason=safe_finish,
+        )
+
+    try:
+        json.loads(payload)
+    except json.JSONDecodeError as exc:
+        truncated = "Unterminated" in exc.msg or exc.pos >= len(payload)
+        reject(
+            "json_parsing", "truncated_json" if truncated else "invalid_json",
+            response_length=len(response_text), empty=False, position=exc.pos,
+            line=exc.lineno, column=exc.colno, provider_model=safe_model, finish_reason=safe_finish,
+        )
+
+    try:
+        # Preserve Pydantic's existing JSON-mode strict validation semantics.
+        generated = GeneratedPracticeQuiz.model_validate_json(payload)
+    except ValidationError as exc:
+        safe_paths: set[str] = set()
+        question_indexes: set[int] = set()
+        error_types: set[str] = set()
+        for error in exc.errors():
+            path, index = _safe_validation_path(tuple(error.get("loc", ())))
+            safe_paths.add(path)
+            if index is not None:
+                question_indexes.add(index)
+            error_type = error.get("type")
+            if isinstance(error_type, str) and re.fullmatch(r"[a-z0-9_.-]{1,60}", error_type):
+                error_types.add(error_type)
+        logger.warning(
+            "practice_quiz_validation_failed",
+            stage="schema_validation",
+            category="schema_mismatch",
+            fields=sorted(safe_paths),
+            question_indexes=sorted(question_indexes),
+            error_types=sorted(error_types),
+            error_count=len(exc.errors()),
+        )
+        raise ValueError("Generated quiz validation failed.") from None
+
+    if len(generated.questions) != question_count:
+        reject(
+            "question_count", "count_mismatch",
+            expected_count=question_count, actual_count=len(generated.questions),
+        )
+
+    allowed = {(chunk.document_id, chunk.chunk_id): chunk for chunk in chunks}
+    accepted = []
+    for question_index, question in enumerate(generated.questions):
+        if question.topic.strip().casefold() != topic.strip().casefold():
+            reject("question_metadata", "topic_mismatch", question_index=question_index)
+        if question.difficulty != difficulty:
+            reject("question_metadata", "difficulty_mismatch", question_index=question_index)
+        checked_sources = []
+        for source_index, source in enumerate(question.sources):
+            chunk = allowed.get((source.document_id, source.chunk_id))
+            if chunk is None:
+                reject(
+                    "source_reference", "source_not_retrieved",
+                    question_index=question_index, source_index=source_index,
+                    expected_retrieved_count=len(allowed), actual_source_count=len(question.sources),
+                )
+            if _normalized(source.evidence_quote) not in _normalized(actual[chunk.chunk_id]["content"]):
+                reject(
+                    "source_evidence", "evidence_not_in_chunk",
+                    question_index=question_index, source_index=source_index,
+                    evidence_char_count=len(source.evidence_quote),
+                    chunk_char_count=len(actual[chunk.chunk_id]["content"]),
+                )
+            checked_sources.append((source, chunk))
+        accepted.append((question, checked_sources))
+    return accepted
 
 
 class PracticeQuizNotFound(Exception):
@@ -376,28 +555,19 @@ async def generate_practice_quiz(
             ],
             task="tutor",  # use the configured existing Gemini/LiteLLM model and gateway
             settings=generation_settings,
+            response_format=_generated_quiz_response_format(payload.question_count, chunks),
+            request_timeout_seconds=settings.quiz_generation_timeout_seconds,
         )
-        generated = GeneratedPracticeQuiz.model_validate_json(completion.text)
-        if len(generated.questions) != payload.question_count:
-            raise ValueError("Generated question count differs from the request.")
-
-        allowed = {(c.document_id, c.chunk_id): c for c in chunks}
-        accepted = []
-        for question in generated.questions:
-            if question.topic.strip().casefold() != payload.topic.strip().casefold():
-                raise ValueError("Generated question topic differs from the request.")
-            if question.difficulty != payload.difficulty:
-                raise ValueError("Generated question difficulty differs from the request.")
-            checked_sources = []
-            for source in question.sources:
-                key = (source.document_id, source.chunk_id)
-                chunk = allowed.get(key)
-                if chunk is None:
-                    raise ValueError("Generated source is outside the retrieved course context.")
-                if _normalized(source.evidence_quote) not in _normalized(actual[chunk.chunk_id]["content"]):
-                    raise ValueError("Generated source evidence is not present in its retrieved chunk.")
-                checked_sources.append((source, chunk))
-            accepted.append((question, checked_sources))
+        accepted = _validate_generated_response(
+            getattr(completion, "text", None),
+            question_count=payload.question_count,
+            topic=payload.topic,
+            difficulty=payload.difficulty,
+            chunks=chunks,
+            actual=actual,
+            provider_model=getattr(completion, "model", None),
+            finish_reason=getattr(completion, "finish_reason", None),
+        )
     except PracticeQuizGenerationError:
         raise
     except LLMRateLimited as exc:

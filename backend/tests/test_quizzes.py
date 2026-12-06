@@ -3,11 +3,11 @@ import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 import pytest
-from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -15,11 +15,12 @@ from sqlalchemy.pool import NullPool
 
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
-from app.courses.models import Course, Enrollment
 from app.content.models import Chunk, Document
 from app.content.service import RetrievedChunk
+from app.courses.models import Course, Enrollment
 from app.db.session import get_db_session
 from app.main import app
+from app.quizzes import service as quiz_service
 from app.quizzes.models import (
     Quiz,
     QuizAttempt,
@@ -28,16 +29,14 @@ from app.quizzes.models import (
     QuizQuestion,
     QuizQuestionSource,
 )
-from app.quizzes.schemas import PracticeQuizGenerateRequest
-from app.quizzes import service as quiz_service
 from app.quizzes.schemas import (
     AnswerVisibility,
+    PracticeQuizGenerateRequest,
     QuestionCreate,
     QuizCreate,
 )
 from app.quizzes.service import student_quiz_read, teacher_quiz_read
 from app.users.models import User
-
 
 TEST_URL = os.getenv("COURSE_TEST_DATABASE_URL")
 QUIZ_TABLES = [
@@ -506,6 +505,16 @@ def _seed_synthetic_chunk(scenario, *, course_key="owned", marker="Parameterized
 
 def test_ai_practice_generation_is_course_scoped_private_and_idempotent(quiz_scenario, monkeypatch):
     s = quiz_scenario
+    from app.core.config import Settings
+
+    monkeypatch.setattr(
+        "app.quizzes.practice.get_settings",
+        lambda: Settings(
+            _env_file=None,
+            llm_total_timeout_seconds=140,
+            quiz_generation_timeout_seconds=90,
+        ),
+    )
     document_id, chunk_id, text = _seed_synthetic_chunk(s)
     other_document_id, other_chunk_id, other_text = _seed_synthetic_chunk(
         s, course_key="other", marker="OTHER-COURSE-SECRET-MARKER"
@@ -571,6 +580,7 @@ def test_ai_practice_generation_is_course_scoped_private_and_idempotent(quiz_sce
         assert cross_course_replay.status_code == 409
         assert cross_course_replay.json()["code"] == "idempotency_key_reused"
         assert content_search.await_count == 1
+        assert llm_complete.await_args.kwargs["request_timeout_seconds"] == 90
         assert student.get(path).json()["total"] == 1
         assert student.get(f"{path}/{body['id']}").status_code == 200
         # Existing M1 attempt and grading service accepts generated practice quizzes.
