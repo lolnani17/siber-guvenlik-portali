@@ -1163,3 +1163,131 @@ def test_progress_history_paginates_latest_page_without_truncating_aggregates(qu
     assert older["total"] == 31 and older["offset"] == 30
     assert [item["quiz_title"] for item in older["items"]] == ["History 00"]
     assert invalid_limit.status_code == 422
+
+
+def test_teacher_course_progress_empty_data_and_pagination(quiz_scenario):
+    s = quiz_scenario
+    path = f"/api/v1/courses/{s.course_ids['owned']}/progress"
+    with s.api_as(s.identities["teacher"]) as teacher:
+        first = teacher.get(f"{path}?limit=1&offset=0")
+        second = teacher.get(f"{path}?limit=1&offset=1")
+
+    assert first.status_code == second.status_code == 200
+    body = first.json()
+    assert body["enrolled_student_count"] == 1
+    assert body["students_with_completed_quizzes"] == 0
+    assert body["class_performance"]["practice"]["average_student_score_percent"] is None
+    assert body["class_performance"]["official"]["average_student_score_percent"] is None
+    assert body["practice_topic_performance"] == []
+    assert body["official_topic_performance"] == []
+    assert len(body["students"]["items"]) == 1
+    assert body["students"]["items"][0]["completed_attempts"] == 0
+    assert body["students"]["total"] == second.json()["students"]["total"] == 1
+    assert body["class_performance"] == second.json()["class_performance"]
+
+
+def test_teacher_course_progress_uses_owner_scope_and_hides_unenrolled_activity(quiz_scenario):
+    s = quiz_scenario
+    now = datetime.now(UTC)
+    _seed_progress_quiz(
+        s, mode="practice", title="Not enrolled", question_count=5,
+        correct_count=5, submitted_at=now, owner_key="other_student", course_key="owned",
+    )
+    path = f"/api/v1/courses/{s.course_ids['owned']}/progress"
+    other_teacher_path = f"/api/v1/courses/{s.course_ids['other']}/progress"
+    with s.api_as(s.identities["teacher"]) as owner:
+        visible = owner.get(path)
+        foreign_course = owner.get(other_teacher_path)
+    with s.api_as(s.identities["other_teacher"]) as non_owner:
+        foreign_owner = non_owner.get(path)
+    combined_identity = s.identities["other_teacher"].model_copy(
+        update={"roles": frozenset({"teacher", "admin"})}
+    )
+    with s.api_as(combined_identity) as combined_role:
+        combined_role_non_owner = combined_role.get(path)
+    with s.api_as(s.identities["student"]) as student:
+        wrong_role = student.get(path)
+    with TestClient(app) as anonymous:
+        unauthenticated = anonymous.get(path)
+
+    assert visible.status_code == 200
+    assert visible.json()["students_with_completed_quizzes"] == 0
+    assert visible.json()["class_performance"]["practice"]["completed_attempts"] == 0
+    assert foreign_course.status_code == foreign_owner.status_code == 404
+    assert combined_role_non_owner.status_code == 404
+    assert wrong_role.status_code == 403
+    assert unauthenticated.status_code == 401
+
+
+def test_teacher_course_progress_aggregates_per_student_modes_topics_and_repeats(quiz_scenario):
+    s = quiz_scenario
+    second_enrollment = Enrollment(
+        user_id=s.ids["other_student"], course_id=s.course_ids["owned"]
+    )
+
+    async def enroll_second_student():
+        async with s.database.sessions() as session, session.begin():
+            session.add(second_enrollment)
+
+    asyncio.run(enroll_second_student())
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    repeated_practice_id, _ = _seed_progress_quiz(
+        s, mode="practice", title="Practice repeated", question_count=5,
+        correct_count=5, submitted_at=base,
+    )
+    _seed_progress_replay(
+        s, quiz_id=repeated_practice_id, correct_count=3, submitted_at=base + timedelta(days=1)
+    )
+    _seed_progress_quiz(
+        s, mode="teacher", title="Official", question_count=5,
+        correct_count=3, submitted_at=base + timedelta(days=2),
+    )
+    _seed_progress_quiz(
+        s, mode="practice", title="Second student's practice", question_count=5,
+        correct_count=1, submitted_at=base + timedelta(days=3), owner_key="other_student",
+    )
+    _seed_progress_quiz(
+        s, mode="teacher", title="Unfinished official", question_count=5,
+        correct_count=0, submitted_at=base + timedelta(days=4), owner_key="other_student",
+        status="in_progress",
+    )
+
+    path = f"/api/v1/courses/{s.course_ids['owned']}/progress"
+    with s.api_as(s.identities["teacher"]) as teacher:
+        page_one = teacher.get(f"{path}?limit=1&offset=0")
+        page_two = teacher.get(f"{path}?limit=1&offset=1")
+
+    assert page_one.status_code == page_two.status_code == 200
+    first, second = page_one.json(), page_two.json()
+    assert first["enrolled_student_count"] == 2
+    assert first["students_with_completed_quizzes"] == 2
+    practice = first["class_performance"]["practice"]
+    official = first["class_performance"]["official"]
+    # Equal student weighting: the first learner's repeated 100/60 attempts
+    # average to 80%; the second learner's practice average is 20%.
+    assert practice["average_student_score_percent"] == 50
+    assert practice["students_with_scores"] == 2
+    assert practice["completed_attempts"] == 3
+    assert practice["distinct_quiz_student_completions"] == 2
+    assert official["average_student_score_percent"] == 60
+    assert official["completed_attempts"] == 1
+    assert official["students_with_scores"] == 1
+    assert first["practice_topic_performance"][0]["answered_question_samples"] == 15
+    assert first["practice_topic_performance"][0]["student_samples"] == 2
+    # Official quiz rows with no persisted topic metadata are omitted, not fabricated.
+    assert first["official_topic_performance"] == []
+    assert first["students"]["total"] == second["students"]["total"] == 2
+    assert first["class_performance"] == second["class_performance"]
+    assert first["practice_topic_performance"] == second["practice_topic_performance"]
+    items = first["students"]["items"] + second["students"]["items"]
+    repeated = next(item for item in items if item["student_id"] == str(s.ids["student"]))
+    assert repeated["completed_attempts"] == 3
+    assert repeated["distinct_completed_quizzes"] == 2
+    assert repeated["practice_quiz_statistics"]["completed_attempts"] == 2
+    assert repeated["official_quiz_statistics"]["completed_attempts"] == 1
+    assert repeated["repeated_attempt_information"][0]["quiz_id"] == str(repeated_practice_id)
+    submitted_at = [item["submitted_at"] for item in repeated["chronological_score_history"]]
+    assert submitted_at == sorted(submitted_at)
+    serialized = str(first) + str(second)
+    assert "correct_option_id" not in serialized
+    assert "Private grading explanation" not in serialized

@@ -292,6 +292,22 @@ async def list_course_students(
     return result.all(), count
 
 
+async def get_teacher_owned_course(
+    session: AsyncSession, *, course_id: UUID, owner_user_id: UUID
+) -> Course:
+    """Return a course only when the verified teacher profile owns it."""
+    result = await session.execute(
+        select(Course).where(
+            Course.id == course_id,
+            Course.owner_user_id == owner_user_id,
+        )
+    )
+    course = result.scalar_one_or_none()
+    if course is None:
+        raise CourseNotFoundError
+    return course
+
+
 async def delete_enrollment(
     session: AsyncSession,
     *,
