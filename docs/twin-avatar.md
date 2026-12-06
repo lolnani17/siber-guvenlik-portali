@@ -12,7 +12,7 @@ Ses rızası yüz için yeterli değildir: rıza kaydında ayrıca `twin_video` 
 | Makine | 12 sn'lik cevap için SadTalker süresi |
 | --- | --- |
 | Apple M2, 8 GB, CPU | 30 dk'dan fazla (2026-12-06 denemesi, bitmeden durduruldu) |
-| RTX 4060 dizüstü, 8 GB VRAM, CUDA | Hedef: 1 dk'nın altında. İlk ölçüm bu belgeye yazılacak. |
+| RTX 4060 dizüstü, 8 GB VRAM, CUDA | 7,5 sn ses: 56 sn (crop, enhancer yok) / 110 sn (crop + gfpgan). 37,7 sn ses (611 karakter): 192 sn / 489 sn. Ayrıntı §4. (2026-12-06) |
 
 Bu yüzden avatar, GPU'lu Windows makinesinde **portalın kendi backend'iyle aynı uygulama içinde**
 çalışır. Ayrı bir servis, port ya da kuyruk yoktur. SadTalker eski torch/numpy sürümleri
@@ -106,6 +106,24 @@ Measure-Command {
 Video `C:\twin\out\<tarih>.mp4` olarak çıkar. Süreyi ve sonucu §1'deki tabloya yazın. Video
 kalitesi kötüyse önce portreyi iyileştirin, sonra `--preprocess crop` (yalnız yüz, daha keskin)
 ve `--size 512` deneyin. 512'de VRAM yetmezse 256'ya dönün.
+
+### RTX 4060 ölçümleri (2026-12-06)
+
+`--size 256 --still`, Piper `tr_TR-dfki-medium` sesi, mevcut 192×262 portre. VRAM tepesi her
+ayarda ~3,0-3,1 GB (8 GB'ın yarısından az).
+
+| Ayar | 7,5 sn ses | 37,7 sn ses (611 karakter) | Çıktı | Not |
+| --- | --- | --- | --- | --- |
+| full + gfpgan | 133 sn | ölçülmedi | 384×528 | Boy portresi; yüz karede küçük |
+| crop + gfpgan | 110 sn | **489 sn** | 512×512 | En net; 300 sn zaman aşımını uzun cevapta aşar |
+| full, enhancer yok | 55 sn | ölçülmedi | 192×262 | Yüz çok küçük, dudak seçilmez |
+| crop, enhancer yok | 56 sn | **192 sn** | 256×256 | Yüz görünür, bulanık; zaman aşımına sığar |
+
+Süre sesin uzunluğuyla doğrusal artıyor: sabit ~16-22 sn (model yükleme) + ses saniyesi başına
+~4,5 sn (enhancer yok) ya da ~12,5 sn (gfpgan). gfpgan yüz başına 3,6 kare/sn işliyor; asıl
+darboğaz o. Piper ~16 karakter/sn konuşuyor, yani `TWIN_MAX_CHARS=600` ≈ 37 sn ses.
+
+Sonuç: varsayılan `full` + `gfpgan` + 600 karakter + 300 sn bu GPU'da uzun cevapta başarısız olur.
 
 ## 5. Portala bağlama
 

@@ -22,7 +22,7 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 | 6 | Rıza dosyası (`twin_video`) | Tamam (form arşiv no'su bekleniyor) |
 | 7 | Docker (Postgres, Keycloak) + Ollama modelleri | Tamam (Gemini anahtarı bekleniyor) |
 | 8 | Backend venv + `[voice]` + alembic + pytest | Tamam — 215 geçti, 98 atlandı; Windows hatası bulundu |
-| 9 | SadTalker tek başına ölçüm | Bekliyor |
+| 9 | SadTalker tek başına ölçüm | Tamam — gfpgan uzun cevapta zaman aşımını aşıyor; ayar kararı bekleniyor |
 | 10 | `TWIN_*` ayarları, backend | Bekliyor |
 | 11 | Demo kullanıcıları, ders, kaynak PDF | Bekliyor |
 | 12 | Frontend | Bekliyor |
@@ -121,3 +121,16 @@ içermeyen değişkenleri (`SYSTEMROOT`, `WINDIR`, `COMSPEC`, `PATHEXT`, `TEMP`,
 `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`) eklendi; testler yoldan
 ve işletim sisteminden bağımsız yapıldı. Sonra: **215 geçti, 0 düştü, 98 atlandı.**
 Kod değişikliği Developer A'nın onayıyla ayrı commit olarak gelecek.
+
+**Adım 9 — SadTalker tek başına.** Ayrıntılı tablo `docs/twin-avatar.md` §4'te.
+
+- Kısa metin (126 karakter, 7,5 sn ses): crop + gfpgan 110 sn, crop enhancer'sız 56 sn,
+  full + gfpgan 133 sn, full enhancer'sız 55 sn. VRAM tepesi ~3,1 GB.
+- Uzun metin (611 karakter, 37,7 sn ses): crop enhancer'sız **192 sn**, crop + gfpgan **489 sn**.
+- **Bulgu:** `.env.example` varsayılanı (`full` + `gfpgan`, `TWIN_MAX_CHARS=600`,
+  `TWIN_RENDER_TIMEOUT_SECONDS=300`) RTX 4060'ta uzun cevapta zaman aşımına düşer.
+- Kalite (videolardan alınan karelere göre): `full` modda yüz küçük kalıyor, çünkü portre boy
+  portresi; `crop` yüzü kareye dolduruyor. gfpgan belirgin biçimde daha net. Dudak senkronu
+  Developer A'nın videoyu izlemesiyle değerlendirilecek.
+- `basicsr`/`functional_tensor` hatası yok. Betikteki `Start-Process` çıkış kodu boş döndü
+  (PowerShell kusuru); videolar ve `ffprobe` çıktıları çalıştırmaların başarılı olduğunu gösteriyor.
