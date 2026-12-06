@@ -1,6 +1,9 @@
 import { CourseShell } from "@/components/course-shell";
 
-const TEACHER_TABS = [{ path: "ogrenciler", label: "Öğrenciler" }];
+const TEACHER_TABS = [
+  { path: "ogrenciler", label: "Öğrenciler" },
+  { path: "ilerleme", label: "İlerleme" },
+];
 
 export default function TeacherCourseLayout({ children }: { children: React.ReactNode }) {
   return (
