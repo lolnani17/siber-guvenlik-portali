@@ -66,13 +66,15 @@ Quiz-list and teacher-attempt-list endpoints use `limit`/`offset`. `limit` defau
 
 ### Student-requested AI practice quiz — M1.5 (not implemented in PR #43)
 
-The following is a future proposal only. AI practice quizzes are reserved for M1.5, are not implemented by PR #43, and remain separate from official quiz grading.
+This M1.5 implementation proposal adds student-requested practice quiz generation. It remains **PROPOSED — NOT APPROVED** pending A/B/C review. Generated quizzes are private to their requesting student and are never official assessments.
 
 | Method and path | Role / scope | Proposed result |
 |---|---|---|
 | `POST /courses/{course_id}/practice-quizzes` | Enrolled student | Generate and persist one course-grounded practice quiz; `201` when complete |
 | `GET /courses/{course_id}/practice-quizzes/{quiz_id}` | Creating student, active enrollment | `200`, student-safe fields only |
 | `GET /courses/{course_id}/practice-quizzes` | Student, active enrollment | `200`, caller's practice quizzes only |
+
+The implementation is synchronous and does not return `202` or create a background job. A repeated POST with the same `client_request_id` and same parameters in the same course returns the stored ready quiz with `200`; a concurrent request still generating returns `409 generation_in_progress` with `retryable: true` and `Retry-After: 2`. Reusing the key with different parameters or a different course returns `409 idempotency_key_reused`. Only an explicit provider rate-limit result is safely retryable: it is stored against that key; before `Retry-After` expires the server returns `503` and the remaining `Retry-After`, and after expiry the same key may safely resume. A timeout, uncertain provider outcome, generic provider error, or invalid generated response is terminal (`502`, `503`, or `504`, `retryable: false`); replay does not call a model again.
 
 Request:
 
@@ -85,7 +87,48 @@ Request:
 }
 ```
 
-The backend derives the student and course scope from authentication and the path plus enrollment check. It passes only that verified course context to the agreed provider. The response includes the generated quiz and question source references (`document_id`, `chunk_id`, and available title/section/page metadata), but excludes `correct_option_id` and answer explanations until allowed after submission. Exact provider protocol, citation-validation policy, generation timeout, and whether generation needs durable asynchronous polling (`202`) are **UNDECIDED** and require A/B agreement. The first implementation should not imply a background worker or add one without approval.
+The backend derives the student from the validated Keycloak subject and the course from the path, then requires an enrollment row. A/B/C must review the in-process provider interface and the synchronous timeout behavior before approving this contract; the first implementation does not add background jobs or `202` polling.
+
+Request fields are strictly validated: `client_request_id` is a UUID; `topic` is 2–200 characters; `difficulty` is `easy`, `medium`, or `hard`; `question_count` is exactly 5, 10, or 20. The response contains `id`, `course_id`, `mode: practice`, `status: published`, `topic`, `difficulty`, `question_count`, and questions with `id`, `position`, `prompt`, `topic`, `difficulty`, four `{id,text}` options, and `sources` (`document_id`, `chunk_id`, `title`, nullable `section`, nullable `page`). It never contains the correct option, explanation, or evidence quote. The existing attempt endpoints start, submit, grade and return practice attempts; practice attempts are unlimited and are omitted from teacher official-attempt reports.
+
+Generation uses the existing `content.service.search` hybrid pgvector/full-text retriever with the exact course ID and configured embedding space, then calls the existing `llm.gateway.complete` using the configured Tutor model. It does not call the Tutor HTTP endpoint or create another scorer. The LLM response is parsed with extra-forbid Pydantic schemas; it must have the requested question count, exactly four distinct options and one correct option per question, and matching topic/difficulty. Each question must cite retrieved `(document_id, chunk_id)` values and provide an evidence quote present in the retrieved chunk. Persisted citation metadata is read from the database, not trusted from model output. This validates traceability to retrieved text but does not prove semantic correctness; content quality still needs review. Insufficient relevant material returns `422 insufficient_course_material` without a generation call. Model prompts contain only the selected course's retrieved chunks, bounded by the configured context size.
+
+Other error responses use the existing `application/problem+json` envelope: `401 unauthorized`, `403 student_role_required`, non-disclosing `404 resource_not_found`, `409` idempotency/in-progress conflicts, `422 validation_error` or insufficient sources, `502 invalid_generated_quiz` / `provider_outcome_unknown` (`retryable: false`), `503 provider_unavailable` (`retryable: false`) or `provider_rate_limited` (`retryable: true`, `Retry-After`), and `504 provider_timeout` (`retryable: false`). No correct answer or explanation is returned by generation or practice quiz read/list. Existing answer-visibility rules apply only after submitting an attempt.
+
+Successful response shape excerpt (IDs are illustrative; production `questions` contains exactly `question_count` items):
+
+```json
+{
+  "id": "8f72021c-b2ab-4bee-90f2-bf8b73c5c82a",
+  "course_id": "1b62a33e-71e3-4f3b-9b89-701c442def10",
+  "mode": "practice",
+  "status": "published",
+  "topic": "SQL injection prevention",
+  "difficulty": "medium",
+  "question_count": 5,
+  "questions": [{
+    "id": "5d85bd29-0e66-4aa1-aa24-d91c5d6cce61",
+    "position": 1,
+    "prompt": "Which approach keeps user input separate from SQL syntax?",
+    "topic": "SQL injection prevention",
+    "difficulty": "medium",
+    "options": [
+      {"id": "a", "text": "Concatenate input into SQL"},
+      {"id": "b", "text": "Use a parameterized query"},
+      {"id": "c", "text": "Escape only quote characters"},
+      {"id": "d", "text": "Build SQL with string formatting"}
+    ],
+    "sources": [{
+      "document_id": "b448ae71-4ee2-44b0-a429-16168f4a43d5",
+      "chunk_id": "97e652b5-ea8d-4cb2-8c58-9e4db410fa3f",
+      "title": "Synthetic secure query notes",
+      "section": null,
+      "page": 1
+    }]
+  }],
+  "created_at": "2026-12-06T12:00:00Z"
+}
+```
 
 ### Attempts and scoring (both modes)
 

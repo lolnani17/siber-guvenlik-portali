@@ -47,7 +47,7 @@ def create_app() -> FastAPI:
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/quizzes(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes)(?:/|$))",
             request.url.path,
         ):
             codes = {
@@ -67,6 +67,8 @@ def create_app() -> FastAPI:
                 "code": code,
                 "instance": request.url.path,
             }
+            if hasattr(exc, "retryable"):
+                content["retryable"] = bool(exc.retryable)
             return JSONResponse(
                 status_code=exc.status_code,
                 content=content,
@@ -95,7 +97,7 @@ def create_app() -> FastAPI:
     @application.exception_handler(RequestValidationError)
     async def tutor_validation_error(request: Request, exc: RequestValidationError):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/quizzes(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes)(?:/|$))",
             request.url.path,
         ):
             content = {

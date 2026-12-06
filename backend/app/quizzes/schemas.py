@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -8,6 +10,93 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class QuizRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class PracticeDifficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class PracticeQuizGenerateRequest(QuizRequest):
+    client_request_id: UUID
+    topic: str = Field(min_length=2, max_length=200)
+    difficulty: PracticeDifficulty
+    question_count: int = Field(ge=5, le=20)
+
+    @model_validator(mode="after")
+    def allowed_question_count(self) -> "PracticeQuizGenerateRequest":
+        if self.question_count not in {5, 10, 20}:
+            raise ValueError("question_count must be 5, 10, or 20.")
+        return self
+
+
+class GeneratedOption(QuizRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    id: str = Field(min_length=1, max_length=36, pattern=r"^[A-Za-z0-9_-]+$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class GeneratedSourceEvidence(QuizRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    document_id: UUID
+    chunk_id: UUID
+    evidence_quote: str = Field(min_length=20, max_length=1000)
+
+
+class GeneratedPracticeQuestion(QuizRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    prompt: str = Field(min_length=1, max_length=5000)
+    options: list[GeneratedOption] = Field(min_length=4, max_length=4)
+    correct_option_id: str = Field(min_length=1, max_length=36)
+    explanation: str = Field(min_length=1, max_length=5000)
+    topic: str = Field(min_length=2, max_length=200)
+    difficulty: PracticeDifficulty
+    sources: list[GeneratedSourceEvidence] = Field(min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_mcq(self) -> "GeneratedPracticeQuestion":
+        option_ids = [option.id for option in self.options]
+        if len(set(option_ids)) != 4 or self.correct_option_id not in option_ids:
+            raise ValueError("Generated MCQ must have four distinct options and one correct option.")
+        source_ids = [(source.document_id, source.chunk_id) for source in self.sources]
+        if len(set(source_ids)) != len(source_ids):
+            raise ValueError("Generated source references must be unique.")
+        return self
+
+
+class GeneratedPracticeQuiz(QuizRequest):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    questions: list[GeneratedPracticeQuestion]
+
+
+class PracticeQuizQuestionRead(BaseModel):
+    id: UUID
+    position: int
+    prompt: str
+    topic: str
+    difficulty: PracticeDifficulty
+    options: list[OptionRead]
+    sources: list[QuestionSourceRead]
+
+
+class PracticeQuizRead(BaseModel):
+    id: UUID
+    course_id: UUID
+    mode: QuizMode
+    status: QuizStatus
+    topic: str
+    difficulty: PracticeDifficulty
+    question_count: int
+    questions: list[PracticeQuizQuestionRead]
+    created_at: datetime
+
+
+class PracticeQuizList(BaseModel):
+    items: list[PracticeQuizRead]
+    total: int
+    limit: int
+    offset: int
 
 
 class QuizStatus(StrEnum):

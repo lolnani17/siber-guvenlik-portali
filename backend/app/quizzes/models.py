@@ -31,7 +31,14 @@ class Quiz(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_quizzes_answer_visibility",
         ),
         CheckConstraint("attempt_limit IS NULL OR attempt_limit > 0", name="ck_quizzes_attempt_limit"),
+        CheckConstraint("difficulty IS NULL OR difficulty IN ('easy', 'medium', 'hard')", name="ck_quizzes_difficulty"),
+        CheckConstraint(
+            "generation_state IS NULL OR generation_state IN ('generating', 'ready', 'retryable', 'terminal')",
+            name="ck_quizzes_generation_state",
+        ),
         Index("ix_quizzes_course_status", "course_id", "status"),
+        Index("ix_quizzes_practice_owner", "course_id", "created_by_user_id", "created_at"),
+        UniqueConstraint("created_by_user_id", "generation_request_id", name="uq_quizzes_generation_request"),
     )
 
     course_id: Mapped[UUID] = mapped_column(
@@ -50,6 +57,14 @@ class Quiz(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     opens_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # M1.5 generation idempotency and practice metadata; NULL on teacher quizzes.
+    topic: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    generation_request_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    generation_payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    generation_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    generation_error_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    generation_retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     questions: Mapped[list["QuizQuestion"]] = relationship(
         back_populates="quiz", cascade="all, delete-orphan", order_by="QuizQuestion.position"
@@ -62,6 +77,7 @@ class QuizQuestion(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         UniqueConstraint("quiz_id", "position", name="uq_quiz_questions_position"),
         CheckConstraint("position > 0", name="ck_quiz_questions_position"),
+        CheckConstraint("difficulty IS NULL OR difficulty IN ('easy', 'medium', 'hard')", name="ck_quiz_questions_difficulty"),
         CheckConstraint("origin IN ('teacher', 'ai')", name="ck_quiz_questions_origin"),
         CheckConstraint(
             "approval_status IN ('not_required', 'pending', 'approved')",
@@ -77,6 +93,8 @@ class QuizQuestion(UUIDPrimaryKeyMixin, Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     correct_option_key: Mapped[str] = mapped_column(String(36), nullable=False)
     explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(String(16), nullable=True)
     origin: Mapped[str] = mapped_column(String(16), nullable=False, default="teacher", server_default="teacher")
     approval_status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="not_required", server_default="not_required"
