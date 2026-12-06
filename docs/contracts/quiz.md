@@ -1,6 +1,6 @@
 # Quiz API Contract — DRAFT M0
 
-**State: PROPOSED — NOT APPROVED.** This is a planning contract, not an implemented API. Developer A/B/C must review shared interfaces before backend work. All paths are relative to `/api/v1`.
+**State: PROPOSED — NOT APPROVED.** This is a planning contract; these decisions remain subject to Developer A/B/C review. All paths are relative to `/api/v1`.
 
 ## 1. Scope and modes
 
@@ -14,7 +14,7 @@ Practice attempts are unlimited. Attempts and scores may be shown as practice hi
 
 ### Teacher quiz
 
-An owning teacher creates a quiz and supplies questions, or submits AI-proposed questions for review. AI-generated questions are never published automatically: the owner must review/approve them before publication or official assessment use. A teacher configures the attempt limit and answer visibility. Correct answers and grading keys are never sent to a student before that student's submission is finalized.
+In M1, an owning teacher creates a quiz and supplies its questions. AI practice-quiz generation, and any workflow for importing AI-proposed questions into an official quiz, are reserved for M1.5 and are not implemented by PR #43. They remain separate from official grading. A teacher configures the attempt limit and answer visibility. Correct answers and grading keys are never sent to a student before that student's submission is finalized.
 
 ## 2. Authentication, ownership, and privacy
 
@@ -60,9 +60,13 @@ Teacher create/edit request (initial scope):
 }
 ```
 
-`attempt_limit` is a positive integer for a teacher quiz. `answer_visibility` is `after_submission`, `after_close`, or `never`; none permits pre-submission disclosure. The exact close-time field and whether unlimited teacher attempts are allowed remain undecided. Teacher-only authoring responses may include answer keys; student-facing quiz/attempt responses must not.
+`attempt_limit` defaults to `1`; M1 accepts values from `1` through `100` and the backend enforces the limit. Unlimited teacher attempts are not supported in M1. `opens_at` and `closes_at` are optional timezone-aware timestamps. If neither is supplied, the quiz has no time restriction; if both are supplied, `opens_at` must be earlier than `closes_at`. `after_close` visibility requires a valid `closes_at`. `answer_visibility` is `after_submission`, `after_close`, or `never`; none permits pre-submission disclosure. Teacher-only authoring responses may include answer keys; student-facing quiz/attempt responses must not. These M1 choices are **PROPOSED — NOT APPROVED** pending team review.
 
-### Student-requested AI practice quiz
+Quiz-list and teacher-attempt-list endpoints use `limit`/`offset`. `limit` defaults to `20` and accepts `1`–`100`; `offset` defaults to `0` and accepts `0`–`1,000,000`. Responses contain `items`, `total`, `limit`, and `offset`. These bounds match the current M1 implementation and remain **PROPOSED — NOT APPROVED** pending team review.
+
+### Student-requested AI practice quiz — M1.5 (not implemented in PR #43)
+
+The following is a future proposal only. AI practice quizzes are reserved for M1.5, are not implemented by PR #43, and remain separate from official quiz grading.
 
 | Method and path | Role / scope | Proposed result |
 |---|---|---|
@@ -99,7 +103,7 @@ Submission idempotency is scoped to the authenticated student and attempt. Same 
 
 ## 4. States and response rules
 
-- Teacher quiz: `draft` → optionally `pending_approval` for AI-proposed content → `published` → `archived`. Only the owner can approve AI questions; publishing requires approval. Once the first attempt begins, content and grading key are frozen.
+- Teacher quiz: `draft` → `published` → `archived` in M1. AI-generated-question import/review and any `pending_approval` workflow are reserved for M1.5. Once the first attempt begins, content and grading key are frozen.
 - Practice quiz: `ready` or `generation_failed`; it is never an official quiz. A failed/unsupported generation is not exposed as a usable quiz.
 - Attempt: `in_progress` → `submitted` → `graded` (the final two may be one transaction for auto-scored MCQ). A closed/expired state and timer policy are not decided in M0.
 - Proposed success statuses: create `201`, read/update `200`; exact replay `200`; first submission `201`. `202` is not promised for AI generation until A/B approve durable polling semantics.
@@ -124,8 +128,9 @@ AI failure outcome persistence and retry safety must be agreed with the provider
 
 ## 6. Open decisions before implementation
 
-1. A/B: typed in-process question-generation interface, retrieval inputs, source-reference validation, unsupported-question policy, timeout/error mapping, and whether generation is synchronous or persistently pollable.
-2. A/B/C: exact student and teacher answer-release rules, quiz-close/timer policy, and frontend polling/validation states.
-3. B/C: pagination shape for lists and teacher results; use a stable cursor/page contract before implementation.
-4. A/B/C: whether future AI-generated questions can be imported into a teacher draft; they must remain unpublishable until explicit owner approval.
-5. B: coordinate quiz/assignment migration revision ordering with open PR #34's `0006_message_feedback` migration; do not create competing Alembic heads or assume #34 is merged.
+1. A/B/C: typed in-process question-generation interface, retrieval inputs, source-reference validation, unsupported-question policy, timeout/error mapping, and whether M1.5 generation is synchronous or persistently pollable.
+2. A/B/C: approval of the proposed M1 date-window fields and answer-release rules, including the `after_close` behavior.
+3. A/B/C: approval of the proposed `limit`/`offset` pagination defaults and bounds.
+4. A/B/C: approval of the proposed teacher attempt limit (default `1`, maximum `100`) or a different product rule.
+5. A/B/C: whether M1.5 AI-generated questions can be imported into a teacher draft; they must remain unpublishable until explicit owner approval.
+6. B: keep future assessment migrations on the current Alembic chain; M1 Quiz migration `2523e3a73c03` follows `0006_message_feedback`. Do not create competing Alembic heads.
