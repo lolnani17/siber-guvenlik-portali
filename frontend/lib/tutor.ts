@@ -33,6 +33,8 @@ export type TutorMessage = {
   is_mock?: boolean;
   error_code?: string | null;
   retryable?: boolean;
+  /** The student's rating: 1 helpful, -1 not helpful, null not rated (proposed, #34). */
+  feedback?: -1 | 1 | null;
   created_at: string;
 };
 
@@ -195,4 +197,12 @@ export async function sendMessage(
   }
   // Not a provider timeout: the turn may still finish, and resending the same ID replays it.
   throw new ApiError(0, "pending_timeout");
+}
+
+/** Rate one of the student's own completed answers; null takes the rating back. */
+export function rateAnswer(token: string, messageId: string, rating: -1 | 1 | null): Promise<TutorMessage> {
+  return request<TutorMessage>(token, `/tutor/messages/${messageId}/feedback`, {
+    method: "PUT",
+    body: JSON.stringify({ rating }),
+  });
 }
