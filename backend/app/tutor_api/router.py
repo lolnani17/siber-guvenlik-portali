@@ -12,7 +12,7 @@ from app.tutor_api.dev_mock_provider import DevelopmentMockTutorProvider
 from app.tutor_api.events import get_tutor_event_sink
 from app.tutor_api.ports import TutorProvider, TutorProviderUnavailable
 from app.tutor_api.schemas import (
-    ConversationCreate, ConversationList, ConversationMessages, ConversationRead,
+    ConversationCreate, ConversationList, ConversationMessages, ConversationRead, FeedbackUpdate,
     MessageCreate, MessagePendingResponse, MessageRead, MessageSendResponse, ProblemDetails,
 )
 from app.users.service import get_or_create_user
@@ -221,3 +221,18 @@ async def send_message(conversation_id: UUID, payload: MessageCreate, response: 
     return MessageSendResponse(conversation_id=conversation_id, request_id=payload.client_request_id,
                                user_message=MessageRead.model_validate(user_msg),
                                assistant_message=MessageRead.model_validate(assistant))
+
+
+@router.put("/messages/{message_id}/feedback", response_model=MessageRead)
+async def set_feedback(message_id: UUID, payload: FeedbackUpdate,
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session)) -> MessageRead:
+    """The student rates one of their own completed answers (quality data, architecture §6.2)."""
+    _student(identity)
+    user_id = await _user_id(session, identity)
+    try:
+        message = await service.set_feedback(session, user_id=user_id, message_id=message_id,
+                                             rating=payload.rating)
+    except service.TutorNotFound as exc:
+        _not_found(exc)
+    return MessageRead.model_validate(message)

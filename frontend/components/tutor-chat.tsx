@@ -17,6 +17,7 @@ import {
   linkCitations,
   messages as listMessages,
   prependOlder,
+  rateAnswer,
   MODES,
   NOT_FOUND,
   sendMessage,
@@ -80,13 +81,39 @@ function RetryButton({ onRetry, retryAt }: { onRetry?: () => void; retryAt?: num
   );
 }
 
+/** 👍/👎 under a completed answer, including "not in the sources" ones: those show which
+ * topics the course material should cover. Clicking the chosen one again takes it back. */
+function Rating({ value, onRate }: { value: -1 | 1 | null; onRate: (rating: -1 | 1 | null) => void }) {
+  return (
+    <div className="mt-3 flex items-center gap-1 text-[13px] text-muted">
+      <span className="mr-1">İşine yaradı mı?</span>
+      {([1, -1] as const).map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          aria-label={option === 1 ? "Faydalı" : "Faydalı değil"}
+          onClick={() => onRate(value === option ? null : option)}
+          className={`rounded-md border px-2 py-0.5 ${
+            value === option ? "border-accent bg-accent-soft text-accent" : "border-border hover:border-accent"
+          }`}
+        >
+          {option === 1 ? "👍" : "👎"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AssistantMessage({
   message,
   onRetry,
+  onRate,
   listen,
 }: {
   message: ChatItem;
   onRetry?: () => void;
+  onRate?: (rating: -1 | 1 | null) => void;
   listen?: React.ReactNode;
 }) {
   const sources = message.citations ?? [];
@@ -161,6 +188,7 @@ function AssistantMessage({
         </ol>
       )}
       {listen}
+      {onRate && <Rating value={message.feedback ?? null} onRate={onRate} />}
     </div>
   );
 }
@@ -421,6 +449,19 @@ export function TutorChat({
                   <AssistantMessage
                     message={m}
                     onRetry={m.retry && !busy ? () => deliver(m.id, m.retry!) : undefined}
+                    onRate={
+                      // Only answers that exist on the server: loaded, or delivered in this tab.
+                      m.status === "completed" && !!m.content && (!!m.serverId || !m.id.startsWith("pending-"))
+                        ? (rating) => {
+                            const before = m.feedback ?? null;
+                            patch(m.id, { feedback: rating });
+                            rateAnswer(token(), m.serverId ?? m.id, rating).catch((error) => {
+                              patch(m.id, { feedback: before }); // the server did not take it
+                              setBanner(fail(error));
+                            });
+                          }
+                        : undefined
+                    }
                     listen={
                       voice?.speech_output && m.status === "completed" && m.content ? (
                         <ListenButton

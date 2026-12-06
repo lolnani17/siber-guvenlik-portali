@@ -505,6 +505,14 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Rol kontrolü artık sağlayıcı aramasından önce: ses kapalıyken öğrenci olmayan çağıran 503 değil 403 alır. Sıra: 401 → 403 → 429 → 503 → içerik/sahiplik.
 - Ses yanıtları (`config`, `transcribe`, `speech`) `Cache-Control: no-store` döner; önceki `private, max-age=3600` kaldırıldı (taslak §5 önerisi).
 - Değişmeyen, A-B-C kararı bekleyen: kararlı hata kodları, model zaman aşımı, çok süreçli kota, isteğe bağlı ses kilidi (`requirements-voice.lock`, B'nin önerdiği gibi #31 merge sonrası).
+### Handoff — 2026-11-06 / Developer A — Cevap geri bildirimi (öneri, onay bekliyor)
+- Branch: `feature/answer-feedback-v2`, güncel `main` tabanlı, taslak PR. #18'in backend kısmı temiz olarak yeniden kuruldu; #18 yalnız kaynak.
+- Sözleşme değişikliği (A-B-C onayı gerekli): `PUT /api/v1/tutor/messages/{id}/feedback` ve `MessageRead.feedback`. Mevcut alanlar ve davranışlar değişmez.
+- Migration: `0006_message_feedback` (`0005_content` sonrası).
+- `get_completed_answer` #31'de de aynı metinle var; hangisi önce merge edilirse diğeri güncellenir.
+- UI bu dalda yok; onaydan sonra C ile.
+- 2026-11-08 ek: 👍/👎 arayüzü (`frontend/components/tutor-chat.tsx`, `frontend/lib/tutor.ts::rateAnswer`) eklendi; oy hemen görünür, sunucu reddederse geri alınır. lint, tip denetimi, 56 test ve build temiz. Tarayıcıda uçtan uca denenmedi (deneme oturumu yarıda kaldı). Sözleşme onayı gelmeden merge edilmemeli.
+- 2026-12-06 ek: güncel `main` (`3482a27`) birleştirildi. Çakışmalar: `docs/decisions.md` (K20 demo + K21 geri bildirim birlikte), `handover.md` (iki taraf korundu), `frontend/components/tutor-chat.tsx` (👍/👎 ile #33'ün "Dinle" düğmesi aynı cevapta birlikte; `ChatItem.serverId` iki kez tanımlanmıştı, tek kaldı). Davranış değişmedi. İzole PostgreSQL'de `0005` ↔ `0006` upgrade → downgrade → upgrade, `alembic check` temiz, tek head; tam backend `288 passed, 0 skipped`. Frontend: lint, `tsc`, `npm test` 80/80, `npm run build` temiz. Tarayıcıda uçtan uca denenmedi. Sözleşme onayı (A-B-C) hâlâ bekliyor; C'nin alanındaki `tutor-chat.tsx` değişikliği için C'nin onayı da gerekli.
 
 ### Handoff — 2026-11-08 / Developer B — PR #32 preflight sırası ve main senkronizasyonu
 - Branch: `fix/demo-setup-final-integration`, başlangıç `origin/feature/demo-setup` (`5bbeb20`); `origin/main` (`a709202`) normal merge ile alındı. PR #32'nin kaynak branch'i değiştirilmedi.
