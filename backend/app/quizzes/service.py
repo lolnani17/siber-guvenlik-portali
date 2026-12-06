@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
@@ -32,6 +33,81 @@ from app.quizzes.schemas import (
     TeacherAttemptRead,
 )
 from app.users.service import get_or_create_user
+
+
+@dataclass(frozen=True)
+class ProgressQuestionActivity:
+    topic: str | None
+    difficulty: str | None
+    is_correct: bool
+
+
+@dataclass
+class ProgressAttemptActivity:
+    attempt_id: UUID
+    quiz_id: UUID
+    quiz_title: str
+    mode: str
+    started_at: datetime
+    submitted_at: datetime
+    score_points: int | None
+    max_points: int | None
+    score_percent: Decimal | None
+    questions: list[ProgressQuestionActivity] = field(default_factory=list)
+
+
+async def get_student_progress_activities(
+    session: AsyncSession, *, course_id: UUID, user_id: UUID
+) -> list[ProgressAttemptActivity]:
+    """Return this student's submitted quiz activity without answer-key material."""
+    is_correct = QuizAttemptAnswer.selected_option_key == QuizQuestion.correct_option_key
+    statement = (
+        select(
+            QuizAttempt,
+            Quiz,
+            QuizQuestion.topic,
+            QuizQuestion.difficulty,
+            is_correct.label("is_correct"),
+        )
+        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        .outerjoin(QuizAttemptAnswer, QuizAttemptAnswer.attempt_id == QuizAttempt.id)
+        .outerjoin(QuizQuestion, QuizQuestion.id == QuizAttemptAnswer.question_id)
+        .where(
+            Quiz.course_id == course_id,
+            QuizAttempt.user_id == user_id,
+            QuizAttempt.status == "submitted",
+            QuizAttempt.submitted_at.is_not(None),
+            QuizAttempt.mode == Quiz.mode,
+            Quiz.mode.in_(("teacher", "practice")),
+        )
+        .order_by(QuizAttempt.submitted_at, QuizAttempt.id, QuizQuestion.position)
+    )
+    result = await session.execute(statement)
+    activities: dict[UUID, ProgressAttemptActivity] = {}
+    for attempt, quiz, topic, difficulty, answer_correct in result:
+        activity = activities.get(attempt.id)
+        if activity is None:
+            activity = ProgressAttemptActivity(
+                attempt_id=attempt.id,
+                quiz_id=quiz.id,
+                quiz_title=quiz.title,
+                mode=quiz.mode,
+                started_at=attempt.started_at,
+                submitted_at=attempt.submitted_at,
+                score_points=attempt.score_points,
+                max_points=attempt.max_points,
+                score_percent=attempt.score_percent,
+            )
+            activities[attempt.id] = activity
+        if answer_correct is not None:
+            activity.questions.append(
+                ProgressQuestionActivity(
+                    topic=topic or quiz.topic,
+                    difficulty=difficulty or quiz.difficulty,
+                    is_correct=bool(answer_correct),
+                )
+            )
+    return list(activities.values())
 
 
 class QuizNotFound(Exception):
