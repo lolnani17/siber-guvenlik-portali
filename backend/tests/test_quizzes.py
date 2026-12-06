@@ -1,7 +1,8 @@
 import asyncio
 import os
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import unquote, urlsplit
@@ -855,3 +856,310 @@ def test_practice_generation_request_schema_restricts_count_and_extra_fields():
         PracticeQuizGenerateRequest.model_validate({**base, "question_count": 7})
     with pytest.raises(ValueError):
         PracticeQuizGenerateRequest.model_validate({**base, "student_user_id": str(uuid4())})
+
+
+def _seed_progress_quiz(
+    scenario,
+    *,
+    mode,
+    course_key="owned",
+    owner_key="student",
+    title,
+    question_count,
+    correct_count,
+    answered_count=None,
+    submitted_at,
+    topic="SQL injection",
+    difficulty="easy",
+    status="submitted",
+):
+    quiz_id = uuid4()
+    quiz = Quiz(
+        id=quiz_id,
+        course_id=scenario.course_ids[course_key],
+        created_by_user_id=scenario.ids[owner_key],
+        mode=mode,
+        status="published",
+        title=title,
+        description=None,
+        attempt_limit=None if mode == "practice" else 1,
+        answer_visibility="never",
+        opens_at=None,
+        closes_at=None,
+        topic=topic if mode == "practice" else None,
+        difficulty=difficulty if mode == "practice" else None,
+        created_at=submitted_at - timedelta(days=2),
+        updated_at=submitted_at - timedelta(days=2),
+    )
+    questions = [
+        QuizQuestion(
+            id=uuid4(),
+            quiz_id=quiz_id,
+            position=position,
+            prompt=f"Question {position}",
+            correct_option_key="a",
+            explanation="Private grading explanation",
+            topic=topic if mode == "practice" else None,
+            difficulty=difficulty,
+            origin="ai" if mode == "practice" else "teacher",
+            approval_status="not_required",
+            options=[
+                QuizOption(id=uuid4(), option_key=key, position=index, text=f"Option {key}")
+                for index, key in enumerate("abcd", start=1)
+            ],
+            sources=[],
+        )
+        for position in range(1, question_count + 1)
+    ]
+    quiz.questions = questions
+    attempt = QuizAttempt(
+        id=uuid4(),
+        quiz_id=quiz_id,
+        user_id=scenario.ids[owner_key],
+        mode=mode,
+        client_request_id=uuid4(),
+        status=status,
+        started_at=submitted_at - timedelta(minutes=5),
+        submitted_at=submitted_at if status == "submitted" else None,
+        submission_request_id=uuid4() if status == "submitted" else None,
+        score_points=correct_count if status == "submitted" else None,
+        max_points=question_count if status == "submitted" else None,
+        score_percent=(Decimal(correct_count * 100) / Decimal(question_count)) if status == "submitted" else None,
+    )
+    answers_to_save = question_count if answered_count is None else answered_count
+    attempt.answers = [
+        QuizAttemptAnswer(
+            question_id=question.id,
+            selected_option_key="a" if index <= correct_count else "b",
+        )
+        for index, question in enumerate(questions[:answers_to_save], start=1)
+    ]
+
+    async def insert_rows():
+        async with scenario.database.sessions() as session, session.begin():
+            session.add(quiz)
+            session.add(attempt)
+
+    asyncio.run(insert_rows())
+    return quiz_id, attempt.id
+
+
+def _seed_progress_replay(scenario, *, quiz_id, correct_count, submitted_at):
+    async def insert_attempt():
+        async with scenario.database.sessions() as session, session.begin():
+            quiz = await session.scalar(
+                select(Quiz).where(Quiz.id == quiz_id)
+            )
+            questions = list((await session.scalars(
+                select(QuizQuestion)
+                .where(QuizQuestion.quiz_id == quiz_id)
+                .order_by(QuizQuestion.position)
+            )).all())
+            attempt = QuizAttempt(
+                quiz_id=quiz_id,
+                user_id=scenario.ids["student"],
+                mode=quiz.mode,
+                client_request_id=uuid4(),
+                status="submitted",
+                started_at=submitted_at - timedelta(minutes=5),
+                submitted_at=submitted_at,
+                submission_request_id=uuid4(),
+                score_points=correct_count,
+                max_points=len(questions),
+                score_percent=Decimal(correct_count * 100) / Decimal(len(questions)),
+            )
+            attempt.answers = [
+                QuizAttemptAnswer(
+                    question_id=question.id,
+                    selected_option_key="a" if index <= correct_count else "b",
+                )
+                for index, question in enumerate(questions, start=1)
+            ]
+            session.add(attempt)
+
+    asyncio.run(insert_attempt())
+
+def test_student_progress_empty_is_course_scoped(quiz_scenario):
+    s = quiz_scenario
+    with s.api_as(s.identities["student"]) as student:
+        response = student.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+        denied_course = student.get(f"/api/v1/courses/{s.course_ids['other']}/progress/me")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["completed_attempts"] == 0
+    assert body["distinct_completed_quizzes"] == 0
+    assert body["total_questions_answered"] == 0
+    assert body["correct_answers"] == body["incorrect_answers"] == 0
+    assert body["topic_performance"] == []
+    assert body["chronological_score_history"] == {
+        "items": [], "total": 0, "limit": 30, "offset": 0,
+    }
+    assert body["difficulty_breakdown"] == []
+    assert body["repeated_attempt_information"] == []
+    assert body["recent_activity"] == []
+    assert body["practice_quiz_statistics"]["average_score_percent"] is None
+    assert body["official_quiz_statistics"]["average_score_percent"] is None
+    assert denied_course.status_code == 404
+
+
+def test_student_progress_aggregates_modes_repeats_and_variable_quiz_sizes(quiz_scenario):
+    s = quiz_scenario
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    practice_id, _ = _seed_progress_quiz(
+        s, mode="practice", title="Practice", question_count=5,
+        correct_count=5, submitted_at=base,
+    )
+    _seed_progress_replay(
+        s, quiz_id=practice_id, correct_count=3, submitted_at=base + timedelta(days=1)
+    )
+    _seed_progress_quiz(
+        s, mode="teacher", title="Official", question_count=10,
+        correct_count=6, topic=None, difficulty="medium",
+        submitted_at=base + timedelta(days=2),
+    )
+    _seed_progress_quiz(
+        s, mode="practice", title="Authentication", question_count=10,
+        correct_count=6, answered_count=9, submitted_at=base + timedelta(days=3),
+        topic="Authentication", difficulty="hard",
+    )
+    _seed_progress_quiz(
+        s, mode="practice", title="Unfinished", question_count=5,
+        correct_count=0, submitted_at=base + timedelta(days=4), status="in_progress",
+    )
+    with s.api_as(s.identities["student"]) as student:
+        response = student.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["completed_attempts"] == 4
+    assert body["distinct_completed_quizzes"] == 3
+    assert body["total_questions_answered"] == 29
+    assert body["correct_answers"] == 20
+    assert body["incorrect_answers"] == 9
+    history = body["chronological_score_history"]
+    assert [row["quiz_title"] for row in history["items"]] == [
+        "Practice", "Practice", "Official", "Authentication"
+    ]
+    assert [row["score_percent"] for row in history["items"][:2]] == [100, 60]
+    assert history["total"] == 4 and history["limit"] == 30 and history["offset"] == 0
+    assert body["practice_quiz_statistics"]["completed_attempts"] == 3
+    assert body["practice_quiz_statistics"]["distinct_completed_quizzes"] == 2
+    assert body["practice_quiz_statistics"]["average_score_percent"] == 70
+    assert body["practice_quiz_statistics"]["total_questions_answered"] == 19
+    assert body["official_quiz_statistics"]["completed_attempts"] == 1
+    assert body["official_quiz_statistics"]["average_score_percent"] == 60
+    assert len(body["repeated_attempt_information"]) == 1
+    assert body["repeated_attempt_information"][0]["quiz_id"] == str(practice_id)
+    assert body["topic_performance"] == [
+        {"topic": "Authentication", "questions_answered": 9,
+         "correct_answers": 6, "incorrect_answers": 3, "success_percent": 66.67},
+        {"topic": "SQL injection", "questions_answered": 10,
+         "correct_answers": 8, "incorrect_answers": 2, "success_percent": 80},
+    ]
+    assert {row["difficulty"] for row in body["difficulty_breakdown"]} == {"easy", "hard", "medium"}
+    assert len(body["recent_activity"]) == 4
+    assert "correct_option_id" not in str(body)
+    assert "Private grading explanation" not in str(body)
+
+
+def test_student_progress_excludes_other_users_and_other_courses(quiz_scenario):
+    s = quiz_scenario
+    now = datetime.now(UTC)
+    _seed_progress_quiz(
+        s, mode="practice", title="Other student's quiz", question_count=5,
+        correct_count=5, submitted_at=now, owner_key="other_student", course_key="other",
+    )
+    _seed_progress_quiz(
+        s, mode="practice", title="Other student's same-course row", question_count=5,
+        correct_count=5, submitted_at=now, owner_key="other_student", course_key="owned",
+    )
+    # Deliberately seed a caller-owned row in another course to exercise query isolation.
+    _seed_progress_quiz(
+        s, mode="practice", title="Foreign course", question_count=5,
+        correct_count=5, submitted_at=now, course_key="other",
+    )
+    with s.api_as(s.identities["student"]) as student:
+        response = student.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+    assert response.status_code == 200
+    assert response.json()["completed_attempts"] == 0
+    assert response.json()["total_questions_answered"] == 0
+
+
+def test_student_progress_requires_student_role_and_authentication(quiz_scenario):
+    s = quiz_scenario
+    with s.api_as(s.identities["teacher"]) as teacher:
+        denied = teacher.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+    with TestClient(app) as client:
+        anonymous = client.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+        invalid = client.get(
+            f"/api/v1/courses/{s.course_ids['owned']}/progress/me",
+            headers={"Authorization": "Bearer invalid-test-token"},
+        )
+    assert denied.status_code == 403
+    assert denied.headers["content-type"].startswith("application/problem+json")
+    assert anonymous.status_code == 401
+    assert anonymous.headers["content-type"].startswith("application/problem+json")
+    assert invalid.status_code == 401
+    assert invalid.headers["content-type"].startswith("application/problem+json")
+    with s.api_as(s.identities["other_student"]) as unenrolled:
+        inaccessible = unenrolled.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+    assert inaccessible.status_code == 404
+
+
+def test_progress_average_ignores_zero_or_missing_denominators():
+    from app.progress.service import _statistics
+
+    base = SimpleNamespace(
+        mode="teacher", quiz_id=uuid4(), score_points=0, max_points=0, questions=[]
+    )
+    missing = SimpleNamespace(
+        mode="teacher", quiz_id=uuid4(), score_points=None, max_points=None, questions=[]
+    )
+    result = _statistics([base, missing], "teacher")
+    assert result.completed_attempts == 2
+    assert result.scored_attempts == 0
+    assert result.average_score_percent is None
+
+
+def test_progress_history_paginates_latest_page_without_truncating_aggregates(quiz_scenario):
+    s = quiz_scenario
+    base = datetime(2026, 11, 1, tzinfo=UTC)
+    for index in range(31):
+        _seed_progress_quiz(
+            s,
+            mode="practice",
+            title=f"History {index:02d}",
+            question_count=1,
+            correct_count=1,
+            submitted_at=base + timedelta(days=index),
+            topic=None,
+            difficulty=None,
+        )
+
+    with s.api_as(s.identities["student"]) as student:
+        latest_page = student.get(f"/api/v1/courses/{s.course_ids['owned']}/progress/me")
+        older_page = student.get(
+            f"/api/v1/courses/{s.course_ids['owned']}/progress/me?limit=30&offset=30"
+        )
+        invalid_limit = student.get(
+            f"/api/v1/courses/{s.course_ids['owned']}/progress/me?limit=101"
+        )
+
+    assert latest_page.status_code == 200
+    latest = latest_page.json()
+    page = latest["chronological_score_history"]
+    assert page["total"] == 31 and page["limit"] == 30 and page["offset"] == 0
+    assert len(page["items"]) == 30
+    assert page["items"][0]["quiz_title"] == "History 01"
+    assert page["items"][-1]["quiz_title"] == "History 30"
+    timestamps = [item["submitted_at"] for item in page["items"]]
+    assert timestamps == sorted(timestamps)
+    assert latest["completed_attempts"] == 31
+    assert latest["distinct_completed_quizzes"] == 31
+    assert latest["practice_quiz_statistics"]["total_questions_answered"] == 31
+    assert len(latest["recent_activity"]) == 10
+    assert older_page.status_code == 200
+    older = older_page.json()["chronological_score_history"]
+    assert older["total"] == 31 and older["offset"] == 30
+    assert [item["quiz_title"] for item in older["items"]] == ["History 00"]
+    assert invalid_limit.status_code == 422

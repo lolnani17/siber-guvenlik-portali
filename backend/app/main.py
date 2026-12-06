@@ -47,9 +47,10 @@ def create_app() -> FastAPI:
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes)(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress)(?:/|$))",
             request.url.path,
         ):
+            problem_domain = "progress" if "/progress/" in request.url.path else "quiz"
             codes = {
                 401: "unauthorized",
                 403: "insufficient_role",
@@ -60,7 +61,7 @@ def create_app() -> FastAPI:
             }
             code = getattr(exc, "problem_code", codes.get(exc.status_code, "quiz_error"))
             content = {
-                "type": f"urn:portal:quiz:error:{code}",
+                "type": f"urn:portal:{problem_domain}:error:{code}",
                 "title": code.replace("_", " ").title(),
                 "status": exc.status_code,
                 "detail": exc.detail,
@@ -97,11 +98,12 @@ def create_app() -> FastAPI:
     @application.exception_handler(RequestValidationError)
     async def tutor_validation_error(request: Request, exc: RequestValidationError):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes)(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress)(?:/|$))",
             request.url.path,
         ):
+            problem_domain = "progress" if "/progress/" in request.url.path else "quiz"
             content = {
-                "type": "urn:portal:quiz:error:validation_error",
+                "type": f"urn:portal:{problem_domain}:error:validation_error",
                 "title": "Validation Error",
                 "status": 422,
                 "detail": "The request does not match the Quiz API contract.",
