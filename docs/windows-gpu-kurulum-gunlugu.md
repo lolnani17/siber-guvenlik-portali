@@ -189,3 +189,21 @@ Açılış logunda `twin_disabled` yok: rıza, portre ve SadTalker yolları kabu
 
 **Tam test.** İzole `portal_test` veritabanı (alembic 0001 → 0005) ile
 `COURSE_TEST_DATABASE_URL=...@127.0.0.1:5432/portal_test`: **313 passed, 0 skipped, 38 sn.**
+
+**Ekibin güncellemesi alındı (2026-12-06 akşam).** `feature/twin-avatar`'a gelen 25 commit
+(voice-clone-ready + güncel `main`: quiz #43-#45, 👍/👎 geri bildirimi, `fix(twin)` RTX 4060
+varsayılanları) üzerine yerel commit rebase edildi; `handover.md` çakışmasında iki ek de korundu.
+Demo ve test veritabanlarına `0006_message_feedback` ve iki quiz göçü uygulandı.
+Yeni kodla: backend **362 passed** (izole test DB ile, atlanan yok), frontend **111/111**.
+
+**Sunum hazırlığı.**
+
+- `TWIN_MAX_CHARS=300` (ekibin varsayılanı; ~19 sn ses). 285 karakterlik örnek cevap portalın
+  zinciriyle (PiperTTS → SadTalker, netleştirilmiş portre, crop, enhancer yok) 129 sn'de üretildi
+  (Piper'ın ilk yüklenmesi dahil); video 18,2 sn, H.264 + AAC, ortalama -17,4 dB.
+- Bu video sunumda canlı üretim uzarsa gösterilmek üzere makinede saklanıyor (Git dışında).
+- Tek komutla başlatma betiği makinede (`C:\twin\portali-baslat.ps1`, Git dışında): Docker'ı
+  gerekirse açar, Keycloak'ı bekler, Ollama'yı, backend'i (8000) ve frontend'i (3000) ayrı
+  pencerelerde başlatır, ikisi de hazır olunca tarayıcıyı açar.
+- `scripts/check_llm.py`: anahtar ayarlı; `flash-lite` ve `gemma3:4b` çalışıyor,
+  `gemini-3.5-flash` hâlâ ulaşılamıyor (akşam 20:30). Ana model `flash-lite` olarak kalıyor.
