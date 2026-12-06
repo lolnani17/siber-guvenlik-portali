@@ -26,7 +26,7 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 | 10 | `TWIN_*` ayarları, backend | Tamam — `twin_disabled` yok |
 | 11 | Demo kullanıcıları, ders, kaynak PDF | Tamam (11 ders PDF dosyası) |
 | 12 | Frontend | Tamam — 95/95 test |
-| 13 | Uçtan uca "Videolu dinle" + rıza geri çekme | Bekliyor |
+| 13 | Uçtan uca "Videolu dinle" + rıza geri çekme | Video geldi; geri çekme tamam; ses inceleniyor |
 
 ## Makine
 
@@ -160,3 +160,32 @@ Açılış logunda `twin_disabled` yok: rıza, portre ve SadTalker yolları kabu
   cevabı gelebilir; adım 13'te izlenecek.
 
 **Adım 12 — frontend.** `npm ci`, `npm test` → **95/95**; `npm run dev` → http://localhost:3000.
+
+**Adım 13 — uçtan uca.**
+
+- İlk deneme: "Cevap çok uzun sürdü". Neden: `LLM_API_KEY` girilmemişti → Gemini
+  `AuthenticationError` → yerel `gemma3:4b` 40 sn'ye yetişmedi → 504.
+- Anahtar girildikten sonra yine zaman aşımı: `gemini-3.5-flash` doğrudan çağrıda da 60 sn'de
+  yanıt vermedi, `gemini-3.5-flash-lite` 1,2 sn'de yanıt verdi. Portal zaman aşımında yedeğe
+  bilerek geçmiyor. `.env`'de ana model `flash-lite`, `flash` yedekte. Sonra cevap ve video geldi.
+- Ses: Developer A videoda ses duymadı. Backend'in kendi zinciri (PiperTTS → SadTalkerEngine)
+  doğrudan çalıştırıldı: MP4 H.264 + AAC 16 kHz, ortalama -16 dB, yani ses var; `<video>`
+  `muted` değil. Windows/tarayıcı ses ayarı kontrol ediliyor.
+- Rıza geri çekme: `withdrawn_on` yazılınca yeniden başlatmadan `TwinUnavailable`
+  (0,01 sn, SadTalker başlamadı); geri alınınca rıza yine geçerli. `riza.json` bire bir geri
+  yüklendi.
+
+**İyileştirmeler.**
+
+- Portre: `images.jpg` (385×519, aynı fotoğrafın büyüğü) → GFPGAN ile bir kez 2x netleştirildi
+  (`twin-data/portre-gfpgan-2x.jpg`). Video süresi değişmedi (55 sn), görüntü belirgin biçimde
+  net. Eski portreler `twin-data/` içinde yedekte.
+- `--batch_size` 8: 69 sn, 16: 128 sn (VRAM 7,3-7,9 GB'a çıkıp yavaşlıyor); varsayılan 2 en iyisi.
+- Süre dağılımı: Face Renderer ~30 sn, kalan ~30 sn her videoda model yükleme. Kalıcı SadTalker
+  süreci önerildi, yapılmadı.
+- `localhost` bağlantısı bu makinede 2 sn sürüyor (IPv6 denemesi). `DATABASE_URL` ve
+  `EMBEDDING_API_BASE` `127.0.0.1` yapıldı. `OIDC_ISSUER_URL` tarayıcının aldığı token'daki
+  adresle aynı kalmak zorunda olduğu için değiştirilmedi.
+
+**Tam test.** İzole `portal_test` veritabanı (alembic 0001 → 0005) ile
+`COURSE_TEST_DATABASE_URL=...@127.0.0.1:5432/portal_test`: **313 passed, 0 skipped, 38 sn.**
