@@ -21,6 +21,8 @@ from app.quizzes.schemas import (
     QuizList,
     QuizListItem,
     QuizMode,
+    PracticeAttemptList,
+    PracticeAttemptListItem,
     QuestionCreate,
     QuizStatus,
     QuizStudentRead,
@@ -611,6 +613,59 @@ async def list_teacher_attempts(
         .offset(offset)
     )
     return list(result.scalars().all()), int(total or 0)
+
+
+async def list_student_practice_attempts(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    quiz_id: UUID,
+    identity: CurrentUser,
+    limit: int,
+    offset: int,
+) -> PracticeAttemptList:
+    if "student" not in identity.roles:
+        raise QuizForbidden
+    user_id = await _identity_user_id(session, identity)
+    quiz = await get_quiz(session, quiz_id=quiz_id, identity=identity, user_id=user_id)
+    if quiz.course_id != course_id or quiz.mode != QuizMode.PRACTICE.value:
+        raise QuizNotFound
+
+    filters = (
+        QuizAttempt.quiz_id == quiz_id,
+        QuizAttempt.user_id == user_id,
+        QuizAttempt.mode == QuizMode.PRACTICE.value,
+    )
+    total = await session.scalar(select(func.count()).select_from(QuizAttempt).where(*filters))
+    result = await session.execute(
+        select(QuizAttempt)
+        .where(*filters)
+        .order_by(
+            QuizAttempt.submitted_at.desc().nulls_last(),
+            QuizAttempt.started_at.desc(),
+            QuizAttempt.id.desc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    return PracticeAttemptList(
+        items=[
+            PracticeAttemptListItem(
+                id=attempt.id,
+                quiz_id=attempt.quiz_id,
+                status=attempt.status,
+                started_at=attempt.started_at,
+                submitted_at=attempt.submitted_at,
+                score_points=attempt.score_points,
+                max_points=attempt.max_points,
+                score_percent=attempt.score_percent,
+            )
+            for attempt in result.scalars().all()
+        ],
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+    )
 
 
 async def can_manage_quiz(
