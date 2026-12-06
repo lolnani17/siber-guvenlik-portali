@@ -99,6 +99,24 @@ class PracticeQuizList(BaseModel):
     offset: int
 
 
+class PracticeAttemptListItem(BaseModel):
+    id: UUID
+    quiz_id: UUID
+    status: str
+    started_at: datetime
+    submitted_at: datetime | None
+    score_points: int | None
+    max_points: int | None
+    score_percent: Decimal | None
+
+
+class PracticeAttemptList(BaseModel):
+    items: list[PracticeAttemptListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class QuizStatus(StrEnum):
     DRAFT = "draft"
     PUBLISHED = "published"
