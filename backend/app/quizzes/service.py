@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
@@ -60,9 +61,22 @@ async def get_student_progress_activities(
     session: AsyncSession, *, course_id: UUID, user_id: UUID
 ) -> list[ProgressAttemptActivity]:
     """Return this student's submitted quiz activity without answer-key material."""
+    activities = await get_course_progress_activities(
+        session, course_id=course_id, user_ids=[user_id]
+    )
+    return activities.get(user_id, [])
+
+
+async def get_course_progress_activities(
+    session: AsyncSession, *, course_id: UUID, user_ids: Sequence[UUID]
+) -> dict[UUID, list[ProgressAttemptActivity]]:
+    """Read submitted activity for the specified enrolled-course roster only."""
+    if not user_ids:
+        return {}
     is_correct = QuizAttemptAnswer.selected_option_key == QuizQuestion.correct_option_key
     statement = (
         select(
+            QuizAttempt.user_id,
             QuizAttempt,
             Quiz,
             QuizQuestion.topic,
@@ -74,7 +88,7 @@ async def get_student_progress_activities(
         .outerjoin(QuizQuestion, QuizQuestion.id == QuizAttemptAnswer.question_id)
         .where(
             Quiz.course_id == course_id,
-            QuizAttempt.user_id == user_id,
+            QuizAttempt.user_id.in_(user_ids),
             QuizAttempt.status == "submitted",
             QuizAttempt.submitted_at.is_not(None),
             QuizAttempt.mode == Quiz.mode,
@@ -83,9 +97,12 @@ async def get_student_progress_activities(
         .order_by(QuizAttempt.submitted_at, QuizAttempt.id, QuizQuestion.position)
     )
     result = await session.execute(statement)
-    activities: dict[UUID, ProgressAttemptActivity] = {}
-    for attempt, quiz, topic, difficulty, answer_correct in result:
-        activity = activities.get(attempt.id)
+    activities: dict[UUID, dict[UUID, ProgressAttemptActivity]] = {
+        user_id: {} for user_id in user_ids
+    }
+    for user_id, attempt, quiz, topic, difficulty, answer_correct in result:
+        student_activities = activities[user_id]
+        activity = student_activities.get(attempt.id)
         if activity is None:
             activity = ProgressAttemptActivity(
                 attempt_id=attempt.id,
@@ -98,7 +115,7 @@ async def get_student_progress_activities(
                 max_points=attempt.max_points,
                 score_percent=attempt.score_percent,
             )
-            activities[attempt.id] = activity
+            student_activities[attempt.id] = activity
         if answer_correct is not None:
             activity.questions.append(
                 ProgressQuestionActivity(
@@ -107,7 +124,7 @@ async def get_student_progress_activities(
                     is_correct=bool(answer_correct),
                 )
             )
-    return list(activities.values())
+    return {user_id: list(items.values()) for user_id, items in activities.items()}
 
 
 class QuizNotFound(Exception):

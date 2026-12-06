@@ -158,3 +158,71 @@ No-activity response shape (the caller's `course_id` is still returned):
 - No assignment metrics are returned because no assignment/approved-grade backend tables exist in the current main. No weighted overall course grade is calculated. No LLM receives student results.
 
 The endpoint is read-only, uses existing quiz tables through the Quiz module service, and requires no migration. Errors follow the existing `application/problem+json` conventions: `401` missing/invalid authentication, `403` student role, `404` inaccessible course/profile, and `422` invalid course UUID or pagination input. This concrete response, pagination, and proposed calculations require Developer A/B/C review before being treated as an approved shared contract.
+
+## 7. M2.2 teacher course analytics — implementation proposal
+
+**State: PROPOSED — NOT APPROVED.** M2.2 adds one owner-scoped read endpoint:
+
+`GET /courses/{course_id}/progress?limit=20&offset=0`
+
+It requires the verified Keycloak access token, the `teacher` role, and a local profile for its verified `sub`. The teacher must own the requested course. A caller without the teacher role receives `403`; a missing profile or course not owned by the teacher receives non-disclosing `404`. No teacher/student ID is accepted as proof of identity or ownership. The roster contains only users currently enrolled in that course.
+
+Roster pagination uses `limit` (default `20`, range `1`–`100`) and `offset` (default `0`, max `1,000,000`). It affects only `students.items`; `students.total`, enrolled/completed-student counts, class performance and topic summaries always cover the full current roster and submitted activity, regardless of page.
+
+```json
+{
+  "course_id": "uuid",
+  "enrolled_student_count": 18,
+  "students_with_completed_quizzes": 12,
+  "class_performance": {
+    "practice": {
+      "completed_attempts": 31,
+      "distinct_quiz_student_completions": 20,
+      "scored_attempts": 31,
+      "students_with_scores": 12,
+      "average_student_score_percent": 72.5,
+      "total_questions_answered": 155,
+      "correct_answers": 113,
+      "incorrect_answers": 42
+    },
+    "official": {
+      "completed_attempts": 9,
+      "distinct_quiz_student_completions": 9,
+      "scored_attempts": 9,
+      "students_with_scores": 8,
+      "average_student_score_percent": 68.75,
+      "total_questions_answered": 45,
+      "correct_answers": 31,
+      "incorrect_answers": 14
+    }
+  },
+  "practice_topic_performance": [
+    {"topic": "SQL injection", "answered_question_samples": 25, "student_samples": 10, "correct_answers": 18, "incorrect_answers": 7, "success_percent": 72.0}
+  ],
+  "official_topic_performance": [],
+  "students": {
+    "items": [
+      {
+        "student_id": "uuid",
+        "display_name": "Student display name",
+        "completed_attempts": 3,
+        "distinct_completed_quizzes": 2,
+        "practice_quiz_statistics": {"completed_attempts": 2, "distinct_completed_quizzes": 1, "scored_attempts": 2, "total_questions_answered": 10, "correct_answers": 8, "incorrect_answers": 2, "average_score_percent": 80.0},
+        "official_quiz_statistics": {"completed_attempts": 1, "distinct_completed_quizzes": 1, "scored_attempts": 1, "total_questions_answered": 5, "correct_answers": 3, "incorrect_answers": 2, "average_score_percent": 60.0},
+        "topic_performance": [],
+        "repeated_attempt_information": [],
+        "chronological_score_history": []
+      }
+    ],
+    "total": 18,
+    "limit": 20,
+    "offset": 0
+  }
+}
+```
+
+Only `submitted` attempts with a persisted submission time and answer rows are included. In-progress attempts and un-enrolled users are excluded. Practice and official teacher quizzes stay separate. Per-student mode averages reuse M2.1's points-weighted calculation. `average_student_score_percent` is the arithmetic mean of eligible per-student mode averages, so a learner with many repeated attempts does not outweigh a learner with fewer attempts; `students_with_scores` states the sample size. It is a descriptive class summary, not a mastery or course-grade claim. No combined official grade is computed.
+
+Topic ratios use persisted question/quiz topic metadata and actual submitted answer rows. `answered_question_samples` includes repeated attempts; `student_samples` counts distinct students contributing to that topic. Practice and official topics are separate. Rows without topic metadata are omitted. Student summaries identify repeated attempts and include the latest ten submitted scores in chronological order. No answer key, selected option, explanation, or other course's activity is returned. Empty roster/data returns zero counts, empty lists, and `null` averages.
+
+No assignment metrics exist because the current schema has no assignment/final-grade records. The implementation reads the current roster and submitted activity to produce full-roster aggregates, so very large courses may require SQL-side aggregation and indexing optimization. A/B/C must review and approve these teacher visibility, aggregation, pagination, and roster identity choices before this proposal becomes an approved shared contract.
