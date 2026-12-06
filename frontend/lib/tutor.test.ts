@@ -10,6 +10,7 @@ import {
   linkCitations,
   messages,
   prependOlder,
+  rateAnswer,
   sendMessage,
   sortMessages,
   sourceLabel,
@@ -246,5 +247,30 @@ describe("retry wait", () => {
     expect(errorWithWait("Kullanım sınırına ulaştın.", new ApiError(429, "tutor_rate_limited"), now)).toBe(
       "Kullanım sınırına ulaştın.",
     );
+  });
+});
+
+describe("rateAnswer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([1, -1, null] as const)("sends rating %s for the answer with the token", async (rating) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "a1", feedback: rating }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(rateAnswer("t", "a1", rating)).resolves.toMatchObject({ feedback: rating });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/tutor/messages/a1/feedback");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({ rating });
+    expect(init.headers).toMatchObject({ Authorization: "Bearer t" });
+  });
+
+  it("rejects with the server's code so the UI can undo the rating", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ code: "resource_not_found" }), { status: 404 })),
+    );
+    await expect(rateAnswer("t", "a1", 1)).rejects.toMatchObject({ status: 404, code: "resource_not_found" });
   });
 });
