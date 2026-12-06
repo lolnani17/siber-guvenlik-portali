@@ -683,3 +683,33 @@ Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
 - Öğretmen dashboard'u kayıtlı/tamamlayan öğrenci sayıları, backend'in öğrenci eşit ağırlıklı practice/official sınıf ortalamaları ve örnek sayıları, en düşük başarı oranlı en fazla beş konu ile sayfalı öğrenci özet tablosunu gösterir. Bu ekran ders notu veya mastery iddiası sunmaz. API yanıtında bulunmayan alan veya ödev metriği uydurulmamıştır; progress sözleşmesi **PROPOSED — NOT APPROVED** olarak bırakılmıştır.
 - Dosyalar: `frontend/lib/progress.ts`, `frontend/lib/progress.test.ts`, `frontend/components/progress-dashboard.tsx`, `frontend/components/progress-dashboard.test.tsx`, `frontend/app/ders/[courseId]/layout.tsx`, `frontend/app/ders/[courseId]/ilerleme/page.tsx`, `frontend/app/hoca/[courseId]/layout.tsx`, `frontend/app/hoca/[courseId]/ilerleme/page.tsx`, bu handover kaydı. Backend, Tutor/RAG/voice/avatar, DB ve migration değişmedi.
 - Doğrulama: WSL Node 22 ile `npm ci`; ESLint başarılı; `next typegen` ve `tsc --noEmit` başarılı; frontend paketi `109 passed` (8 test dosyası); Next.js production build başarılı. `npm ci` kilitli bağımlılıklar için 8 audit bulgusu (7 moderate, 1 critical) raporladı; dependency/lockfile değişmedi. `git diff --check`, diff-scope ve secret-pattern kontrolleri başarılı; GitHub CI henüz çalışmadı. Gerçek Keycloak tarayıcı testi yapılmadı.
+
+## Developer B — M1/M2 Completion
+
+### Handoff — 2026-12-06 / Developer B — M1/M2 tamamlanması ve M3 devri
+
+**Birleşme doğrulaması:** Güncel `origin/main` `ac5cf0865fe58f184e924ac87be8094d63b423da` (PR #50 merge commit'i). PR #47 (`e28304978fb8fa1784909be7e7042340491ac112`), #48 (`7cfba02ec39d3a484b4bb6207c2e1eeef8761e38`), #49 (`5b15417552c88d6beada5d75b7d8bc1e708af362`) ve #50 (`ac5cf0865fe58f184e924ac87be8094d63b423da`) GitHub'da `MERGED` ve güncel ana dalın ataları olarak doğrulandı.
+
+**M1 Quiz:** Öğretmen quiz'i ve öğrenciye özel AI practice quiz akışı main'de. M1.5, mevcut ders kapsamlı RAG/Gemini altyapısını kullanıyor; yapılandırılmış JSON doğrulaması ve Quiz'e özel 90 saniyelik timeout içeriyor. Üretilen quiz/attempt sonuçları kalıcıdır; quiz geçmişi ve belirsiz submission sonrası güvenli sonuç kurtarma PR #47 ile main'e alındı. İzole sentetik SQL Injection materyaliyle gerçek Gemini E2E'de 5 soru üretildi, kaynaklar doğrulandı, cevap anahtarı submission öncesi gizli kaldı; backend puanlaması 5/5 = 100/100 ve ayrı bir deneme 3/5 = 60/100 olarak doğrulandı. Bu test gerçek öğretmen materyali veya gerçek öğrenci notu kullanmadı.
+
+**M2 Student/Teacher Progress:** Öğrenci `GET /api/v1/courses/{course_id}/progress/me`, sahibi öğretmen `GET /api/v1/courses/{course_id}/progress` uçları ve iki role ait dashboard'lar main'de. Practice ve official metrikler ayrıdır; öğrenci erişimi doğrulanmış kimlik ve ders kaydıyla, öğretmen erişimi ders sahipliğiyle sınırlandırılır. Hesaplamalar yalnız tamamlanmış attempt'leri kapsar; progress verisi quiz answer key'lerini içermez. Progress sözleşmesi `docs/contracts/progress.md` içinde **PROPOSED — NOT APPROVED** durumundadır; bu kayıt sözleşme kararlarını onaylamaz.
+
+**İzole M2 browser E2E:** Test öğrencisi SG-DEMO ilerleme ekranında 2 tamamlanmış attempt, 1 farklı quiz, 100/100 ve 60/100 skorları, 8/10 doğru, %80 practice ortalaması ve %80 SQL Injection konu performansı gördü. Test öğretmeni ekranında 1 kayıtlı öğrenci ve quiz tamamlamış 1 öğrenci; %80 practice sınıf ortalaması, 2 attempt, 8 doğru/2 yanlış ve öğrenci tablosunda %100/%60 skorları görüldü. Öğrenci ve öğretmen API istekleri HTTP 200 döndü; UI değerleri API/izole DB kayıtlarıyla eşleşti. E2E sonucu **PASS**. Bunlar izole, sentetik test verileridir; gerçek öğrenci notu değildir. Boş veri, çok sayfalı pagination ve başka kursa yetkisiz tarayıcı erişimi bu manuel E2E turunda ayrıca denenmedi.
+
+**Sınırlamalar ve güvenlik:** Çok büyük veri hacimlerinde sınıf aggregation sorguları SQL tarafında optimize edilebilir. Empty-data browser E2E, birden çok sayfalı pagination browser E2E ve cross-course unauthorized browser E2E ayrıca doğrulanmalıdır. Gerçek öğretmen materyalleri için izin ve ayrı veri/erişim doğrulaması gerekir. Korunan WSL demo, geliştirme DB/Keycloak ve mevcut Docker volume'ları değiştirilmemelidir; izole E2E DB/volume'ları da silinmemelidir. Secret'lar, yerel modeller ve DB dump'ları Git'e eklenmez.
+
+**Bu handover PR'sinin kapsamı:** Yalnızca `handover.md`; uygulama/API, migration, test, servis, veritabanı veya sözleşme durumu değişikliği yoktur. Bu kayıt için yeni test çalıştırılmadı; doğrulama PR merge durumları, güncel main ve daha önce yürütülen izole browser/API E2E gözlemlerine dayanır.
+
+## NEXT OWNER — DEVELOPER A
+
+### M3 — Assignments & Grading
+
+Developer A, M3 ödev ve değerlendirme milestone'unun koordinasyonunu üstlenir:
+
+- Öğretmen ödev oluşturma ve yayımlama.
+- Öğrenci ödev gönderimleri.
+- Öğretmen tanımlı rubric, manuel puanlama ve geri bildirim.
+- Öğretmen onaylı nihai notlar.
+- İsteğe bağlı AI puanlama önerileri yalnız ayrı ve onaylı sonraki kapsamda.
+
+AI tarafından oluşturulan bir puan hiçbir koşulda öğretmen onayı olmadan nihai nota dönüşmemelidir. Başlamadan önce `docs/contracts/assignments.md`, `docs/contracts/progress.md`, `docs/decisions.md` ve mevcut auth/course, Quiz ve Progress modelleri incelenmelidir. API ve UI sözleşmeleri Developer C ile koordine edilmeli; **PROPOSED — NOT APPROVED** sözleşmeler ekip kararı olmadan `APPROVED` yapılmamalıdır. Bu devir, M3'ü uygulamaz ve tek başına yeni ürün/sözleşme kararlarını onaylamaz.
