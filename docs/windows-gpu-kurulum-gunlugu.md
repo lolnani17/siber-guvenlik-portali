@@ -22,10 +22,10 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 | 6 | Rıza dosyası (`twin_video`) | Tamam (form arşiv no'su bekleniyor) |
 | 7 | Docker (Postgres, Keycloak) + Ollama modelleri | Tamam (Gemini anahtarı bekleniyor) |
 | 8 | Backend venv + `[voice]` + alembic + pytest | Tamam — 215 geçti, 98 atlandı; Windows hatası bulundu |
-| 9 | SadTalker tek başına ölçüm | Tamam — gfpgan uzun cevapta zaman aşımını aşıyor; ayar kararı bekleniyor |
-| 10 | `TWIN_*` ayarları, backend | Bekliyor |
-| 11 | Demo kullanıcıları, ders, kaynak PDF | Bekliyor |
-| 12 | Frontend | Bekliyor |
+| 9 | SadTalker tek başına ölçüm | Tamam — seçilen ayar: crop, enhancer yok |
+| 10 | `TWIN_*` ayarları, backend | Tamam — `twin_disabled` yok |
+| 11 | Demo kullanıcıları, ders, kaynak PDF | Tamam (11 ders PDF dosyası) |
+| 12 | Frontend | Tamam — 95/95 test |
 | 13 | Uçtan uca "Videolu dinle" + rıza geri çekme | Bekliyor |
 
 ## Makine
@@ -134,3 +134,29 @@ Kod değişikliği Developer A'nın onayıyla ayrı commit olarak gelecek.
   Developer A'nın videoyu izlemesiyle değerlendirilecek.
 - `basicsr`/`functional_tensor` hatası yok. Betikteki `Start-Process` çıkış kodu boş döndü
   (PowerShell kusuru); videolar ve `ffprobe` çıktıları çalıştırmaların başarılı olduğunu gösteriyor.
+
+**Adım 9 kararı.** Developer A, `crop` + enhancer'sız ayarı seçti: `.env`'de
+`TWIN_SADTALKER_PREPROCESS=crop`, `TWIN_SADTALKER_ENHANCER=` (boş = kapalı);
+`TWIN_MAX_CHARS=600`, `TWIN_RENDER_TIMEOUT_SECONDS=300` korundu. En uzun cevapta ~3 dk.
+Daha büyük portre gelince gfpgan yeniden değerlendirilebilir.
+
+**Windows demo düzeltmesi** `a35bfcd` olarak push edildi (adım 8'deki bulgu).
+
+**Adım 10 — backend.** `uvicorn app.main:app --host 127.0.0.1 --port 8000` (`--reload` yok).
+Açılış logunda `twin_disabled` yok: rıza, portre ve SadTalker yolları kabul edildi.
+
+**Adım 11 — demo verisi.**
+
+- `sh infra/keycloak/seed-demo-users.sh` Git Bash'te iki nedenle çalışmadı: (1) `.env`'deki
+  `APP_NAME` boşluk içeriyor ve tırnaksız, `set -a; . ./.env` onu komut sanıyor (Mac'te de aynı;
+  yalnız uyarı); (2) betik `python3` çağırıyor, Windows'ta bu Microsoft Store kısayoluna gidiyor.
+  Çözüm: `seed_demo_users.py` backend venv'iyle, `.env` `python-dotenv` ile yüklenerek çalıştırıldı.
+  `test_student` ve `test_teacher` oluşturuldu. Kurulum belgesinin 11.1. adımı Windows için
+  güncellenmeli.
+- Keycloak kullanıcı kimlikleri admin API'sinden alındı; `seed_demo_course.py` dersi
+  (`SG-DEMO 2026-guz`) oluşturdu ve öğrenciyi kaydetti.
+- 11 ders PDF'i `ingest_pdf.py` ile derse yüklendi (yerel `bge-m3`). Slayt PDF'lerinden az metin
+  çıkıyor (ör. 23 sayfadan 5 parça; bazı sayfalarda metin yok). Bazı sorularda "bulamadım"
+  cevabı gelebilir; adım 13'te izlenecek.
+
+**Adım 12 — frontend.** `npm ci`, `npm test` → **95/95**; `npm run dev` → http://localhost:3000.
