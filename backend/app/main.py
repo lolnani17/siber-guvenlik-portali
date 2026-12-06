@@ -1,3 +1,4 @@
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -45,6 +46,33 @@ def create_app() -> FastAPI:
 
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):
+        if re.match(
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/quizzes(?:/|$))",
+            request.url.path,
+        ):
+            codes = {
+                401: "unauthorized",
+                403: "insufficient_role",
+                404: "resource_not_found",
+                409: "quiz_conflict",
+                422: "validation_error",
+                429: "rate_limited",
+            }
+            code = getattr(exc, "problem_code", codes.get(exc.status_code, "quiz_error"))
+            content = {
+                "type": f"urn:portal:quiz:error:{code}",
+                "title": code.replace("_", " ").title(),
+                "status": exc.status_code,
+                "detail": exc.detail,
+                "code": code,
+                "instance": request.url.path,
+            }
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=content,
+                headers=exc.headers,
+                media_type="application/problem+json",
+            )
         if not request.url.path.startswith("/api/v1/tutor"):
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
                                 headers=exc.headers)
@@ -66,6 +94,23 @@ def create_app() -> FastAPI:
 
     @application.exception_handler(RequestValidationError)
     async def tutor_validation_error(request: Request, exc: RequestValidationError):
+        if re.match(
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/quizzes(?:/|$))",
+            request.url.path,
+        ):
+            content = {
+                "type": "urn:portal:quiz:error:validation_error",
+                "title": "Validation Error",
+                "status": 422,
+                "detail": "The request does not match the Quiz API contract.",
+                "code": "validation_error",
+                "instance": request.url.path,
+            }
+            return JSONResponse(
+                status_code=422,
+                content=content,
+                media_type="application/problem+json",
+            )
         if not request.url.path.startswith("/api/v1/tutor"):
             return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
         content = {
