@@ -207,3 +207,16 @@ Yeni kodla: backend **362 passed** (izole test DB ile, atlanan yok), frontend **
   pencerelerde başlatır, ikisi de hazır olunca tarayıcıyı açar.
 - `scripts/check_llm.py`: anahtar ayarlı; `flash-lite` ve `gemma3:4b` çalışıyor,
   `gemini-3.5-flash` hâlâ ulaşılamıyor (akşam 20:30). Ana model `flash-lite` olarak kalıyor.
+
+**2026-12-06 gece — Developer A kısmının tamamlanması.**
+
+- **RAG gerçek ders PDF'leriyle doğrulandı:** her dersten bir Türkçe soruda beklenen ders tutor'a
+  giden ilk 6 parçanın içinde 11/11 (en kötü 3. sırada), hepsi eşik üstünde. Gerçek cevaplar
+  1-4 sn, kaynaklı; ders dışı soruya "Ders kaynaklarında bu konuda bilgi bulamadım." Kaynak
+  başlıkları demo veritabanında konu adlarıyla güncellendi (ör. "Ders 8 - Steganografi").
+- **Avatar hızlandırıldı (`fb60ec8`):** `TWIN_SADTALKER_WORKER=true` ile SadTalker yüklü kalıyor;
+  7,5 sn ses için 55-62 sn → 34 sn. Bu makinede açık. Isınma backend açılışında ~18 sn, GPU'da
+  ~1,6 GB. Windows'ta denenenler: zaman aşımında süreç ağacının tamamı öldürülüyor (venv
+  `python.exe` aracı süreç), sonraki istek yeni süreçle çalışıyor, `close()` ve zorla kapatılan
+  backend sonrası sahipsiz süreç kalmıyor. Backend 369 passed.
+- `.env`: `TWIN_MAX_CHARS=300` (ekip varsayılanı), `TWIN_SADTALKER_WORKER=true`.
