@@ -39,6 +39,7 @@ def build_talking_head(settings: Settings) -> ConsentedTalkingHead:
             still=settings.twin_sadtalker_still,
             enhancer=enhancer_option(settings.twin_sadtalker_enhancer),
             timeout_seconds=settings.twin_render_timeout_seconds,
+            worker=settings.twin_sadtalker_worker,
         )
     )
     return ConsentedTalkingHead(engine, consent_file)

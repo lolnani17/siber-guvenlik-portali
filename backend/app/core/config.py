@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     twin_sadtalker_preprocess: str = "crop"
     twin_sadtalker_still: bool = True
     twin_sadtalker_enhancer: str | None = None  # none | gfpgan (sharper, ~2.5x slower)
+    # Keep one SadTalker process with its models loaded: ~20 s less per video on an RTX 4060.
+    twin_sadtalker_worker: bool = False
     twin_render_timeout_seconds: float = 300.0
     twin_max_chars: int = 300  # longer answers are cut at a sentence end before rendering
     twin_requests_per_minute: int = 2  # per student; one GPU renders one video at a time

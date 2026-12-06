@@ -202,6 +202,135 @@ def test_engine_refuses_to_start_without_its_files(tmp_path):
         SadTalkerEngine(options)
 
 
+# --- SadTalker kept loaded between videos (a stand-in worker, run as a real process) --------
+
+# Reads its behaviour for each request from mode.txt, so one test can make it fail, crash or
+# stall and then see the engine recover. The reply carries the pid: the same pid means the same
+# process served both videos.
+FAKE_WORKER = """
+import argparse, json, os, pathlib, sys, time
+p = argparse.ArgumentParser()
+for a in ("--source_image", "--size", "--preprocess", "--enhancer"):
+    p.add_argument(a)
+p.add_argument("--still", action="store_true")
+args = p.parse_args()
+mode = lambda: pathlib.Path("mode.txt").read_text().strip()
+if mode() == "noboot":
+    sys.stderr.write("no face found in the portrait"); sys.exit(1)
+print("loading models...", flush=True)  # a stray line before the protocol starts
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    if mode() == "crash":
+        sys.stderr.write("CUDA error: an illegal memory access"); sys.exit(3)
+    if mode() == "slow":
+        time.sleep(5)
+    if mode() == "fail":
+        print(json.dumps({"ok": False, "error": "RuntimeError: no audio"}), flush=True)
+        continue
+    audio = pathlib.Path(request["audio"]).read_bytes()
+    flags = f"{args.size}|{args.preprocess}|{args.still}|{args.enhancer}"
+    pathlib.Path(request["out"]).write_bytes(b"MP4:" + audio + f":{os.getpid()}:{flags}".encode())
+    print(json.dumps({"ok": True}), flush=True)
+"""
+
+
+@pytest.fixture
+def worker_engine(tmp_path):
+    repo = tmp_path / "SadTalker"
+    repo.mkdir()
+    (repo / "inference.py").write_text("raise SystemExit('the worker must be used')", "utf-8")
+    (repo / "mode.txt").write_text("ok", "utf-8")
+    script = tmp_path / "fake_worker.py"
+    script.write_text(FAKE_WORKER, "utf-8")
+    portrait = tmp_path / "hoca.jpg"
+    portrait.write_bytes(b"JPEG")
+    engines = []
+
+    def build(mode="ok", **options):
+        (repo / "mode.txt").write_text(mode, "utf-8")
+        engine = SadTalkerEngine(
+            SadTalkerOptions(
+                python=Path(sys.executable), repo_dir=repo, source_image=portrait,
+                worker=True, worker_script=script, **options,
+            )
+        )  # fmt: skip
+        engines.append(engine)
+        return engine
+
+    build.set_mode = lambda mode: (repo / "mode.txt").write_text(mode, "utf-8")
+    yield build
+    for engine in engines:
+        engine.close()
+
+
+def _pid(video: TwinVideo) -> bytes:
+    return video.data.split(b":")[2]
+
+
+def test_worker_serves_every_video_from_one_process(worker_engine):
+    engine = worker_engine(size=512, preprocess="full", still=False, enhancer="gfpgan")
+    first = asyncio.run(engine.render(SPEECH))
+    second = asyncio.run(engine.render(SPEECH))
+    assert first.media_type == "video/mp4"
+    assert first.data.startswith(b"MP4:RIFF....WAVE:") and first.data.endswith(b":512|full|False|gfpgan")
+    assert _pid(first) == _pid(second)  # the models stayed loaded
+
+
+def test_worker_failure_is_reported_and_the_process_keeps_serving(worker_engine):
+    engine = worker_engine()
+    first = asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("fail")
+    with pytest.raises(TwinUnavailable, match="no audio"):
+        asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("ok")
+    assert _pid(asyncio.run(engine.render(SPEECH))) == _pid(first)
+
+
+def test_crashed_worker_is_replaced_on_the_next_video(worker_engine):
+    engine = worker_engine()
+    first = asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("crash")
+    with pytest.raises(TwinUnavailable, match="illegal memory access"):
+        asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("ok")
+    assert _pid(asyncio.run(engine.render(SPEECH))) != _pid(first)
+
+
+def test_stuck_worker_is_killed_after_the_timeout_and_replaced(worker_engine):
+    engine = worker_engine(timeout_seconds=2)
+    first = asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("slow")
+    with pytest.raises(TwinUnavailable, match="too long"):
+        asyncio.run(engine.render(SPEECH))
+    worker_engine.set_mode("ok")
+    assert _pid(asyncio.run(engine.render(SPEECH))) != _pid(first)
+
+
+def test_worker_that_cannot_load_gives_twin_unavailable(worker_engine):
+    engine = worker_engine(mode="noboot")
+    with pytest.raises(TwinUnavailable, match="no face found"):
+        asyncio.run(engine.render(SPEECH))
+
+
+def test_worker_mode_needs_its_script(tmp_path):
+    (tmp_path / "inference.py").write_text("", "utf-8")
+    (tmp_path / "hoca.jpg").write_bytes(b"JPEG")
+    options = SadTalkerOptions(
+        python=Path(sys.executable), repo_dir=tmp_path, source_image=tmp_path / "hoca.jpg",
+        worker=True, worker_script=tmp_path / "missing.py",
+    )  # fmt: skip
+    with pytest.raises(TwinUnavailable, match="worker script"):
+        SadTalkerEngine(options)
+
+
+def test_real_worker_script_ships_with_the_app_and_is_off_by_default():
+    script = SadTalkerOptions(python=Path(), repo_dir=Path(), source_image=Path()).worker_script
+    # It runs under SadTalker's Python 3.10, so it must at least parse; it is never imported here.
+    compile(script.read_text("utf-8"), str(script), "exec")
+    assert Settings(_env_file=None).twin_sadtalker_worker is False
+
+
 # --- routes --------------------------------------------------------------------------------
 
 

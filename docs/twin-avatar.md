@@ -145,6 +145,7 @@ TWIN_SADTALKER_SIZE=256
 TWIN_SADTALKER_PREPROCESS=crop
 TWIN_SADTALKER_STILL=true
 TWIN_SADTALKER_ENHANCER=none
+TWIN_SADTALKER_WORKER=true
 TWIN_RENDER_TIMEOUT_SECONDS=300
 TWIN_MAX_CHARS=300
 TWIN_REQUESTS_PER_MINUTE=2
@@ -153,6 +154,25 @@ TWIN_REQUESTS_PER_MINUTE=2
 Başlangıçta bir ayar eksikse, rıza geçersizse ya da dosya bulunamazsa backend
 `twin_disabled` uyarısını gerekçesiyle loglar ve avatarı hiç sunmaz. Uygulamanın geri kalanı
 çalışmaya devam eder.
+
+### SadTalker'ı yüklü tutmak (`TWIN_SADTALKER_WORKER`)
+
+Varsayılan (`false`): her video için SadTalker yeni bir süreç olarak başlar ve her seferinde
+import, modeller ve portre için ~18 sn harcar. `true`: backend açılırken arka planda tek bir
+SadTalker süreci başlar (`backend/app/twin/sadtalker_worker.py`, SadTalker'ın kendi Python'unda),
+modelleri ve portreyi bir kez yükler, videoları sırayla üretir.
+
+| RTX 4060, 7,5 sn ses, crop, enhancer yok | Süre |
+| --- | --- |
+| Her video için yeni süreç (`false`) | 55-62 sn |
+| Yüklü süreç (`true`), ısındıktan sonra | 34 sn |
+
+- Isınma ~18 sn sürer; o sırada gelen ilk istek ısınmanın bitmesini bekler.
+- Süreç GPU'da ~1,6 GB tutar; avatar kullanılmasa da bellekte kalır.
+- Çöken ya da zaman aşımına düşen süreç öldürülür, sonraki istekte yenisi başlar.
+- Süreç stdin'i kapanınca çıkar: backend kapanınca (zorla kapatılsa da) o da kapanır, GPU'da
+  sahipsiz süreç kalmaz (Windows'ta denendi).
+- Portre değişirse backend yeniden başlatılmalıdır (portre yalnız açılışta hazırlanır).
 
 ## 6. API
 
