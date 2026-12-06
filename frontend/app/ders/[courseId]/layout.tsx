@@ -3,6 +3,7 @@ import { CourseShell } from "@/components/course-shell";
 const STUDENT_TABS = [
   { path: "tutor", label: "AI Tutor" },
   { path: "quiz", label: "Quiz" },
+  { path: "odevler", label: "Ödevler" },
   { path: "ilerleme", label: "İlerleme" },
 ];
 

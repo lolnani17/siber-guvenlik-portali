@@ -50,6 +50,31 @@ Submission request:
 
 The exact text size limit, late-submission rule, whether edits are allowed after submission, and whether a submission can be returned for revision are **UNDECIDED**. Do not infer acceptance of late work from a request field.
 
+## 2a. M3 implementation (Developer A, 2026-12-06) — still PROPOSED
+
+The endpoints in §2 are implemented in `backend/app/assignments/` (migration `0007_assignments`)
+except the AI suggestion, which is **not** implemented. The contract state above is unchanged:
+the team still has to approve it. Where §2 left a rule open, the implementation chose the
+following; each is one place in `service.py` and can change:
+
+| Open point | Implemented rule |
+|---|---|
+| Text limit | 1–20,000 characters, not blank; whitespace kept as written |
+| Late work | Refused after `due_at` (`409 deadline_passed`); no `due_at` means no deadline |
+| Edits after submitting | Allowed until a teacher saves a grade (`409 submission_locked` afterwards) |
+| Rubric changes | A draft may change freely; a published assignment cannot be edited (`409 assignment_not_draft`). Students cannot submit to a draft, so a rubric never changes under a submission. |
+| Points | Whole numbers, 0..criterion maximum; every criterion graded exactly once (`422` otherwise) |
+| Approval | Repeating approve returns `200` unchanged; grading after approval is `409 grade_finalized`; approving without a grade is `409 grade_missing` |
+| Unenrolled after submitting | The submission still appears in the teacher roster |
+
+Response shapes (all under `/api/v1`, `Cache-Control: no-store` on reads and submissions):
+
+- `Assignment`: `id, course_id, title, instructions, due_at, status ("draft"|"published"), rubric, max_points, published_at, created_at, updated_at`, plus `counts {students, submitted, pending_approval, approved}` for the owning teacher/admin (else `null`) and `submission_status ("not_submitted"|"submitted"|"graded")` for a student (else `null`). Lists are `{items, total}`.
+- Student submission (`PUT`/`GET /assignments/{id}/submissions/me`): `id, assignment_id, text, submitted_at, updated_at, status ("submitted"|"graded"), grade`. `grade` is `null` until the teacher approves it: a provisional grade is never shown to the student. `PUT` returns `201` the first time and `200` for an update or a replay of the same `client_request_id` + text.
+- Teacher roster (`GET /courses/{cid}/assignments/{id}/submissions`): `{items: [{student {user_id, display_name}, submission | null}], total}`; every enrolled student is listed, with `null` when nothing was submitted. `submission.status` is `"submitted"|"pending_approval"|"approved"`.
+- `grade`: `criteria [{criterion_id, points, max_points, feedback}], overall_feedback, total_points, max_points, graded_at, approved_at`. Grade `PUT` and approve `POST` return one roster item.
+- Errors are `application/problem+json` with `type urn:portal:assignment:error:<code>`. Another teacher's course, assignment or submission is `404`; a student calling a teacher route is `403`.
+
 ## 3. Rubric grading and approval
 
 The server validates that each rubric criterion is defined by the assignment, each score is between zero and that criterion's maximum, and the total does not exceed the rubric total. Teacher grading is saved as `pending_approval` (or an equivalent provisional state) and is not an official grade until the owning teacher explicitly approves it. A future second reviewer/approval role is not implied.
