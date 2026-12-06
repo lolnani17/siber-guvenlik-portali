@@ -1,6 +1,9 @@
 import { CourseShell } from "@/components/course-shell";
 
-const STUDENT_TABS = [{ path: "tutor", label: "AI Tutor" }];
+const STUDENT_TABS = [
+  { path: "tutor", label: "AI Tutor" },
+  { path: "quiz", label: "Quiz" },
+];
 
 export default function StudentCourseLayout({ children }: { children: React.ReactNode }) {
   return (
