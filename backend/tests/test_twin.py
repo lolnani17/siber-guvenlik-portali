@@ -18,7 +18,7 @@ from app.twin import router as twin_router
 from app.twin.consented import ConsentedTalkingHead, video_label
 from app.twin.ports import TwinUnavailable, TwinVideo
 from app.twin.sadtalker import SadTalkerEngine, SadTalkerOptions
-from app.twin.setup import build_talking_head
+from app.twin.setup import build_talking_head, enhancer_option
 from app.voice.ports import SpeechAudio
 
 # DB-backed fixtures from the tutor API tests (skip without COURSE_TEST_DATABASE_URL).
@@ -104,6 +104,22 @@ def test_missing_settings_are_named():
         assert name in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, None), ("", None), ("none", None), (" None ", None), ("gfpgan", "gfpgan")],
+)
+def test_enhancer_none_turns_face_restoration_off(value, expected):
+    # "none" must never reach SadTalker: it would fail every render as an unknown enhancer.
+    assert enhancer_option(value) == expected
+
+
+def test_defaults_fit_the_rtx_4060_measurements():
+    settings = Settings(_env_file=None)
+    assert settings.twin_sadtalker_preprocess == "crop"
+    assert enhancer_option(settings.twin_sadtalker_enhancer) is None
+    assert settings.twin_max_chars == 300
+
+
 def test_unknown_provider_is_refused():
     with pytest.raises(TwinUnavailable):
         build_talking_head(Settings(_env_file=None, twin_provider="musetalk"))
@@ -159,12 +175,12 @@ def _engine(tmp_path, mode="ok", **options):
 def test_engine_renders_the_audio_into_an_mp4(tmp_path):
     video = asyncio.run(_engine(tmp_path).render(SPEECH))
     assert video.media_type == "video/mp4"
-    assert video.data == b"MP4:RIFF....WAVE:256|full|True|gfpgan"
+    assert video.data == b"MP4:RIFF....WAVE:256|crop|True|None"  # the RTX 4060 defaults
 
 
 def test_engine_passes_the_configured_quality_flags(tmp_path):
-    engine = _engine(tmp_path, size=512, preprocess="crop", still=False, enhancer=None)
-    assert asyncio.run(engine.render(SPEECH)).data.endswith(b":512|crop|False|None")
+    engine = _engine(tmp_path, size=512, preprocess="full", still=False, enhancer="gfpgan")
+    assert asyncio.run(engine.render(SPEECH)).data.endswith(b":512|full|False|gfpgan")
 
 
 @pytest.mark.parametrize("mode", ["fail", "novideo"])

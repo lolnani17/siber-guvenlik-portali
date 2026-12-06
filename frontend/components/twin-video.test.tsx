@@ -90,7 +90,7 @@ describe("TwinVideoButton", () => {
       button.click();
     });
 
-    expect((await screen.findByRole("status")).textContent).toContain("Video hazırlanıyor… (yaklaşık 1 dk)");
+    expect((await screen.findByRole("status")).textContent).toContain("Video hazırlanıyor… (1-3 dk sürebilir)");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "İptal" }));
@@ -154,6 +154,9 @@ describe("TwinVideoButton", () => {
 
     start();
 
-    expect((await screen.findByRole("status")).textContent).toBe("Video şu an oluşturulamadı.");
+    // The "preparing" status shows first; wait for the error rather than take the first status.
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Video şu an oluşturulamadı."),
+    );
   });
 });

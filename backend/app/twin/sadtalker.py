@@ -27,9 +27,11 @@ class SadTalkerOptions:
     repo_dir: Path  # the SadTalker checkout holding inference.py, checkpoints/ and gfpgan/
     source_image: Path  # the professor's prepared portrait (kept outside Git)
     size: int = 256  # 256 fits 8 GB VRAM; 512 is sharper and slower
-    preprocess: str = "full"  # full keeps the whole photo; crop renders the face only
-    still: bool = True  # less head motion, fewer artefacts with "full"
-    enhancer: str | None = "gfpgan"  # face restoration; None is faster
+    # Defaults measured on an RTX 4060 (docs/twin-avatar.md §4): crop fills the frame with the
+    # face; without the enhancer a 300-character answer renders in about 1.5 minutes.
+    preprocess: str = "crop"  # crop renders the face only; full keeps the whole photo
+    still: bool = True  # less head motion, fewer artefacts
+    enhancer: str | None = None  # "gfpgan" restores the face: sharper, about 2.5x slower
     timeout_seconds: float = 300.0
 
     def check(self) -> None:

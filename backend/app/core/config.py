@@ -82,11 +82,11 @@ class Settings(BaseSettings):
     twin_sadtalker_dir: str | None = None
     twin_sadtalker_python: str | None = None
     twin_sadtalker_size: int = 256
-    twin_sadtalker_preprocess: str = "full"
+    twin_sadtalker_preprocess: str = "crop"
     twin_sadtalker_still: bool = True
-    twin_sadtalker_enhancer: str | None = "gfpgan"
+    twin_sadtalker_enhancer: str | None = None  # none | gfpgan (sharper, ~2.5x slower)
     twin_render_timeout_seconds: float = 300.0
-    twin_max_chars: int = 600  # longer answers are cut at a sentence end before rendering
+    twin_max_chars: int = 300  # longer answers are cut at a sentence end before rendering
     twin_requests_per_minute: int = 2  # per student; one GPU renders one video at a time
 
     # Retrieval

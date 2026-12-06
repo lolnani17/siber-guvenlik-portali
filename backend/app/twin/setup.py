@@ -37,8 +37,16 @@ def build_talking_head(settings: Settings) -> ConsentedTalkingHead:
             size=settings.twin_sadtalker_size,
             preprocess=settings.twin_sadtalker_preprocess,
             still=settings.twin_sadtalker_still,
-            enhancer=settings.twin_sadtalker_enhancer or None,
+            enhancer=enhancer_option(settings.twin_sadtalker_enhancer),
             timeout_seconds=settings.twin_render_timeout_seconds,
         )
     )
     return ConsentedTalkingHead(engine, consent_file)
+
+
+def enhancer_option(value: str | None) -> str | None:
+    """TWIN_SADTALKER_ENHANCER: empty or "none" means no face restoration. SadTalker itself
+    would reject "none" as an unknown enhancer and fail every render."""
+    if value is None or value.strip().lower() in ("", "none"):
+        return None
+    return value.strip()

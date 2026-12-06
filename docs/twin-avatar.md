@@ -99,12 +99,12 @@ Set-Location C:\twin\SadTalker
 Measure-Command {
   .\venv\Scripts\python inference.py --driven_audio C:\twin\deneme.wav `
     --source_image <repo>\twin-data\<portre>.jpg --result_dir C:\twin\out `
-    --still --preprocess full --enhancer gfpgan --size 256
+    --still --preprocess crop --size 256
 }
 ```
 
 Video `C:\twin\out\<tarih>.mp4` olarak çıkar. Süreyi ve sonucu §1'deki tabloya yazın. Video
-kalitesi kötüyse önce portreyi iyileştirin, sonra `--preprocess crop` (yalnız yüz, daha keskin)
+kalitesi kötüyse önce portreyi iyileştirin. Sonra `--enhancer gfpgan` (daha net, ~2,5 kat yavaş)
 ve `--size 512` deneyin. 512'de VRAM yetmezse 256'ya dönün.
 
 ### RTX 4060 ölçümleri (2026-12-06)
@@ -123,7 +123,10 @@ Süre sesin uzunluğuyla doğrusal artıyor: sabit ~16-22 sn (model yükleme) + 
 ~4,5 sn (enhancer yok) ya da ~12,5 sn (gfpgan). gfpgan yüz başına 3,6 kare/sn işliyor; asıl
 darboğaz o. Piper ~16 karakter/sn konuşuyor, yani `TWIN_MAX_CHARS=600` ≈ 37 sn ses.
 
-Sonuç: varsayılan `full` + `gfpgan` + 600 karakter + 300 sn bu GPU'da uzun cevapta başarısız olur.
+Sonuç: ilk varsayılan (`full` + `gfpgan` + 600 karakter) bu GPU'da uzun cevapta 300 sn zaman
+aşımını aşıyordu. **Seçilen varsayılan (2026-12-06, Developer A): `crop`, enhancer yok, 300
+karakter** (~19 sn ses → ~1,5 dk video). Yüz biraz bulanık; asıl düzeltme büyük bir portredir.
+Portre iyileşince `gfpgan` yeniden denenebilir; o zaman `TWIN_MAX_CHARS` ~250'ye inmelidir.
 
 ## 5. Portala bağlama
 
@@ -139,11 +142,11 @@ TWIN_SOURCE_IMAGE=C:\yol\repo\twin-data\portre.jpg
 TWIN_SADTALKER_DIR=C:\twin\SadTalker
 TWIN_SADTALKER_PYTHON=C:\twin\SadTalker\venv\Scripts\python.exe
 TWIN_SADTALKER_SIZE=256
-TWIN_SADTALKER_PREPROCESS=full
+TWIN_SADTALKER_PREPROCESS=crop
 TWIN_SADTALKER_STILL=true
-TWIN_SADTALKER_ENHANCER=gfpgan
+TWIN_SADTALKER_ENHANCER=none
 TWIN_RENDER_TIMEOUT_SECONDS=300
-TWIN_MAX_CHARS=600
+TWIN_MAX_CHARS=300
 TWIN_REQUESTS_PER_MINUTE=2
 ```
 
@@ -162,7 +165,7 @@ Uçların ikisi de `student` rolü ister. Hata kontrollerinin sırası ses uçla
   Yalnız çağıranın kendi tamamlanmış cevabı için çalışır; başkasının cevabı, soru mesajı ya da
   olmayan kayıt aynı `404`'ü döner. `TWIN_MAX_CHARS`'tan uzun cevap cümle sonundan kesilir ve
   `X-Twin-Truncated: true` başlığı döner. Yanıtlar `Cache-Control: no-store`'dur.
-- İstek, video üretilene kadar açık kalır (GPU'da yaklaşık bir dakika). Akışlı ya da arka plan
+- İstek, video üretilene kadar açık kalır (RTX 4060'ta 300 karakterlik cevap için ~1,5 dk). Akışlı ya da arka plan
   işi sürümü mimari §10.3 hedefleri için sonraki adımdır.
 
 ## 7. Lisanslar

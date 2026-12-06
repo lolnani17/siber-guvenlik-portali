@@ -80,7 +80,7 @@ export function TwinVideoButton({
       : state === "error"
         ? "Video şu an oluşturulamadı."
         : state === "loading"
-          ? "Video hazırlanıyor… (yaklaşık 1 dk)"
+          ? "Video hazırlanıyor… (1-3 dk sürebilir)"
           : null;
   const button = "rounded-full border border-border px-3 py-1 font-medium text-foreground hover:border-accent";
   return (
