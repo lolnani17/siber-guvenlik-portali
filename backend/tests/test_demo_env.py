@@ -1,6 +1,7 @@
 """The classroom demo hands each process only what it needs from .env.demo."""
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -49,9 +50,9 @@ def test_web_gets_public_settings_and_no_secret():
 
 def test_backend_reads_the_demo_file_and_never_the_developers_values():
     env = _load().child_environment("python", DEMO, PARENT, Path("/repo/.env.demo"))
-    assert env["PORTAL_ENV_FILE"] == "/repo/.env.demo"
+    assert env["PORTAL_ENV_FILE"] == str(Path("/repo/.env.demo"))
     assert env["LITELLM_MODE"] == "PRODUCTION"
-    assert env["PYTHONPATH"].endswith("/backend")  # never another checkout's code
+    assert Path(env["PYTHONPATH"]) == BACKEND  # never another checkout's code
     assert "DATABASE_URL" not in env  # comes from .env.demo through PORTAL_ENV_FILE
     assert "developer-key" not in env.values()
     assert "kc-secret" not in env.values() and "demo-secret" not in env.values()
@@ -84,7 +85,9 @@ def test_portal_env_file_replaces_the_developers_env(tmp_path):
         "from app.core.config import Settings; s = Settings(); "
         "print(s.tutor_provider_mode, s.rag_top_k, s.keycloak_admin_client_id)"
     )
-    env = {"PATH": "/usr/bin", "PORTAL_ENV_FILE": str(demo), "PYTHONPATH": str(BACKEND)}
+    # Only what demo_env.py itself passes on (Windows Python needs SYSTEMROOT to start).
+    env = {key: os.environ[key] for key in _load().OS_ESSENTIALS if key in os.environ}
+    env.update({"PORTAL_ENV_FILE": str(demo), "PYTHONPATH": str(BACKEND)})
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     # Values from the demo file; a setting it lacks is the code default, not the developer's.
     assert out.stdout.split() == ["mock", "3", "None"]

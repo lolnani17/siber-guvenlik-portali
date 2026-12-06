@@ -19,7 +19,11 @@ from dotenv import dotenv_values
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEMO_ENV_FILE = REPO_ROOT / ".env.demo"
 # Enough for interpreters, npm and Docker to run; nothing that names a database or a secret.
-OS_ESSENTIALS = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM")
+# The second line is Windows: without SYSTEMROOT Python cannot open a socket (WinError 10106),
+# and npm needs APPDATA, COMSPEC and a temp folder.
+OS_ESSENTIALS = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM",
+                 "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+                 "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES")
 KEYCLOAK_SEED_KEYS = (
     "OIDC_ISSUER_URL",
     "KC_BOOTSTRAP_ADMIN_USERNAME",
