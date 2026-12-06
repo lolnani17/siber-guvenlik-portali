@@ -15,13 +15,13 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 
 | Adım | Konu | Durum |
 | --- | --- | --- |
-| 2 | Programlar (Python 3.12, uv, FFmpeg, Docker, Ollama, WSL 2) | Tamam (WSL için yeniden başlatma bekliyor) |
+| 2 | Programlar (Python 3.12, uv, FFmpeg, Docker, Ollama, WSL 2) | Tamam |
 | 3 | Repo, `feature/twin-avatar` | Tamam |
-| 4 | Özel dosyalar yerine kondu | Tamam (Piper modeli henüz yok) |
+| 4 | Özel dosyalar yerine kondu | Tamam |
 | 5 | SadTalker + CUDA torch + modeller | Tamam — `True RTX 4060` |
 | 6 | Rıza dosyası (`twin_video`) | Tamam (form arşiv no'su bekleniyor) |
-| 7 | Docker (Postgres, Keycloak) + Ollama modelleri | Bekliyor |
-| 8 | Backend venv + `[voice]` + alembic + pytest | Bekliyor |
+| 7 | Docker (Postgres, Keycloak) + Ollama modelleri | Tamam (Gemini anahtarı bekleniyor) |
+| 8 | Backend venv + `[voice]` + alembic + pytest | Tamam — 215 geçti, 98 atlandı; Windows hatası bulundu |
 | 9 | SadTalker tek başına ölçüm | Bekliyor |
 | 10 | `TWIN_*` ayarları, backend | Bekliyor |
 | 11 | Demo kullanıcıları, ders, kaynak PDF | Bekliyor |
@@ -86,4 +86,38 @@ kopyalardan alındı.
 edileceğini ve rızada sorun olmadığını bildirdi. Kayıttaki `document_ref` imzalı formun arşiv
 numarası değil, bu beyanı gösteriyor; numara gelince güncellenecek.
 
-**Sıradaki:** WSL 2'nin etkinleşmesi için yeniden başlatma → Docker Desktop ilk açılış → adım 7.
+Yeniden başlatma yapıldı, WSL 2 ve Docker Desktop çalışıyor (motor 29.10.1, WSL belleği ~7,4 GB).
+
+**Adım 7 — altyapı.**
+
+- `.env`, `.env.example`'dan üretildi (Git dışında). Keycloak yönetici, Keycloak DB ve demo
+  kullanıcı parolaları rastgele, yalnız bu makineye özgü. `TUTOR_PROVIDER_MODE=rag`, ses
+  (`faster-whisper` + `piper`) ve `TWIN_*` ayarları (adım 10) şimdiden yazıldı.
+  `LLM_API_KEY` Developer A tarafından elle girilecek.
+- `docker compose up -d`: `siber-portal-db` (pgvector 0.8.7, pg16) sağlıklı; Keycloak 26.3.3
+  çalışıyor, `siber-portal` realm'i yanıt veriyor. İlk açılışta imaj indirme Ollama indirmesiyle
+  çakıştığı için ~10 dk sürdü.
+- Ollama: `bge-m3` (1,2 GB) ve `gemma3:4b` (3,4 GB) indi.
+- Not: `gemma3:4b` yalnız Gemini'ye ulaşılamazsa yedek olarak çalışır; o sırada SadTalker da
+  çalışırsa ikisi 8 GB VRAM'i paylaşır. Adım 13'te izlenecek.
+
+**Adım 8 — backend.** Python 3.12 venv, `requirements.lock` (hash'li), `.[voice]`;
+`alembic upgrade head` 0001 → 0005 hatasız; Piper `tr_TR-dfki-medium` indi (63 MB).
+
+`pytest` ilk çalıştırmada: **213 geçti, 2 düştü, 98 atlandı** (toplam 313, Mac ile aynı).
+Atlananlar `COURSE_TEST_DATABASE_URL` (yalıtılmış test veritabanı) istiyor.
+
+Düşen iki test `tests/test_demo_env.py`'de; ikisi de Windows'a özgü:
+
+1. `test_backend_reads_the_demo_file_...` — test `/repo/.env.demo` ve `/backend` metinlerini
+   bekliyor, Windows `\` yazıyor. Yalnız test hatası.
+2. `test_portal_env_file_replaces_the_developers_env` — alt süreç `SYSTEMROOT` olmadan
+   başlatılınca Python `WinError 10106` ile açılmıyor. Bu **gerçek bir hata**: `scripts/demo_env.py`
+   `OS_ESSENTIALS` yalnız Unix değişkenlerini aktarıyor, yani sınıf demosu Windows'ta backend'i
+   ve npm'i başlatamaz.
+
+Düzeltme (Developer A alanı, #32/#35 demo kodu): `OS_ESSENTIALS`'a Windows'un zorunlu, sır
+içermeyen değişkenleri (`SYSTEMROOT`, `WINDIR`, `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`) eklendi; testler yoldan
+ve işletim sisteminden bağımsız yapıldı. Sonra: **215 geçti, 0 düştü, 98 atlandı.**
+Kod değişikliği Developer A'nın onayıyla ayrı commit olarak gelecek.
