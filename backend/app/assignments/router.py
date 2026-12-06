@@ -6,8 +6,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.assignments import service
+from app.assignments import ai, service
 from app.assignments.schemas import (
+    AiGradeSuggestionRead,
     AssignmentCreate,
     AssignmentList,
     AssignmentRead,
@@ -20,6 +21,7 @@ from app.assignments.schemas import (
 )
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
+from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 
 router = APIRouter(tags=["assignments"])
@@ -44,6 +46,11 @@ def _http(exc: Exception) -> AssignmentApiException:
         return AssignmentApiException(status_code=409, detail=str(exc), problem_code=exc.code)
     if isinstance(exc, service.AssignmentInvalid):
         return AssignmentApiException(status_code=422, detail=str(exc), problem_code="validation_error")
+    if isinstance(exc, ai.AiSuggestionError):
+        error = AssignmentApiException(status_code=exc.status, detail=str(exc), problem_code=exc.code)
+        if exc.retry_after:
+            error.headers = {"Retry-After": str(exc.retry_after)}
+        return error
     raise exc
 
 
@@ -52,6 +59,7 @@ _ERRORS = (
     service.AssignmentForbidden,
     service.AssignmentConflict,
     service.AssignmentInvalid,
+    ai.AiSuggestionError,
 )
 
 
@@ -171,12 +179,15 @@ async def roster(
     response: Response,
     identity: CurrentUser = Depends(current_user),
     session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
 ) -> Roster:
     response.headers.update(_PRIVATE)
     try:
-        return await service.roster(session, course_id=course_id, assignment_id=assignment_id, identity=identity)
+        result = await service.roster(session, course_id=course_id, assignment_id=assignment_id, identity=identity)
     except _ERRORS as exc:
         raise _http(exc) from exc
+    result.ai_suggestions_enabled = settings.assignment_ai_suggestions
+    return result
 
 
 @router.put("/assignment-submissions/{submission_id}/grade", response_model=RosterItem)
@@ -206,5 +217,39 @@ async def approve_grade(
     response.headers.update(_PRIVATE)
     try:
         return await service.approve_grade(session, submission_id=submission_id, identity=identity)
+    except _ERRORS as exc:
+        raise _http(exc) from exc
+
+
+@router.post(
+    "/assignment-submissions/{submission_id}/ai-grade-suggestion",
+    response_model=AiGradeSuggestionRead,
+    status_code=201,
+)
+async def request_ai_suggestion(
+    submission_id: UUID,
+    response: Response,
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> AiGradeSuggestionRead:
+    """Ask the model for a rubric suggestion. It is never a grade and never reaches the student."""
+    response.headers.update(_PRIVATE)
+    try:
+        return await ai.request_suggestion(session, submission_id=submission_id, identity=identity, settings=settings)
+    except _ERRORS as exc:
+        raise _http(exc) from exc
+
+
+@router.get("/assignment-submissions/{submission_id}/ai-grade-suggestion", response_model=AiGradeSuggestionRead)
+async def latest_ai_suggestion(
+    submission_id: UUID,
+    response: Response,
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> AiGradeSuggestionRead:
+    response.headers.update(_PRIVATE)
+    try:
+        return await ai.latest_suggestion(session, submission_id=submission_id, identity=identity)
     except _ERRORS as exc:
         raise _http(exc) from exc

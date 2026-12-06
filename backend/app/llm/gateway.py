@@ -81,6 +81,8 @@ def _secret(value) -> str | None:
 def _model_for(task: str, settings: Settings) -> str:
     if task == "tutor":
         return settings.llm_tutor_model
+    if task == "grading":
+        return settings.llm_grading_model or settings.llm_tutor_model
     raise LLMError(f"No model configured for task '{task}'.")
 
 

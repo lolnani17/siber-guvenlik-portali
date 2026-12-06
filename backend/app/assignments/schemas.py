@@ -161,3 +161,28 @@ class RosterItem(BaseModel):
 class Roster(BaseModel):
     items: list[RosterItem]
     total: int
+    ai_suggestions_enabled: bool = False  # whether the grading screen may offer AI suggestions
+
+
+class AiCriterionSuggestion(BaseModel):
+    criterion_id: str
+    points: int
+    max_points: int
+    rationale: str
+
+
+class AiGradeSuggestionRead(BaseModel):
+    """An AI suggestion for the teacher. Never a grade, never shown to the student."""
+
+    id: UUID
+    submission_id: UUID
+    state: Literal["suggested", "failed"]
+    criteria: list[AiCriterionSuggestion] | None
+    total_points: int | None
+    overall_rationale: str | None
+    error_code: str | None
+    model: str | None
+    prompt_version: str | None
+    created_at: datetime
+    stale: bool  # the student changed the text after this suggestion was made
+    label: str

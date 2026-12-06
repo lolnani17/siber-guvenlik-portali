@@ -59,10 +59,36 @@ export type TeacherSubmission = {
   grade: Grade | null;
 };
 export type RosterItem = { student: { user_id: string; display_name: string }; submission: TeacherSubmission | null };
-export type Roster = { items: RosterItem[]; total: number };
+export type Roster = {
+  items: RosterItem[];
+  total: number;
+  /** Whether this server offers AI grade suggestions on the grading screen. */
+  ai_suggestions_enabled: boolean;
+};
 export type GradeInput = {
   criteria: { criterion_id: string; points: number; feedback?: string | null }[];
   overall_feedback?: string | null;
+};
+
+export type AiCriterionSuggestion = { criterion_id: string; points: number; max_points: number; rationale: string };
+/**
+ * A model's rubric suggestion for the teacher. It is never a grade: it is not saved as one,
+ * never approved and never shown to the student. `label` is the server's disclaimer text.
+ */
+export type AiGradeSuggestion = {
+  id: string;
+  submission_id: string;
+  state: "suggested" | "failed";
+  criteria: AiCriterionSuggestion[] | null;
+  total_points: number | null;
+  overall_rationale: string | null;
+  error_code: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  created_at: string;
+  /** The student changed the text after this suggestion was made. */
+  stale: boolean;
+  label: string;
 };
 
 export const SUBMISSION_MAX_LENGTH = 20_000;
@@ -126,6 +152,42 @@ export const saveGrade = (token: string, submissionId: string, input: GradeInput
 
 export const approveGrade = (token: string, submissionId: string) =>
   request<RosterItem>(token, `/assignment-submissions/${enc(submissionId)}/grade/approve`, { method: "POST" });
+
+const aiSuggestionPath = (submissionId: string) => `/assignment-submissions/${enc(submissionId)}/ai-grade-suggestion`;
+
+/** The latest AI suggestion for a submission, or null when none was requested yet (404). */
+export async function getAiGradeSuggestion(token: string, submissionId: string): Promise<AiGradeSuggestion | null> {
+  try {
+    return await request<AiGradeSuggestion>(token, aiSuggestionPath(submissionId));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Asks the model for a new suggestion (201). Can take ~40 s; never retries on its own. */
+export const requestAiGradeSuggestion = (token: string, submissionId: string) =>
+  request<AiGradeSuggestion>(token, aiSuggestionPath(submissionId), { method: "POST" });
+
+const AI_MESSAGES: Record<string, string> = {
+  ai_suggestions_disabled: "AI önerisi bu sunucuda kapalı.",
+  grade_finalized: "Not onaylandı; öneri artık gerekmiyor.",
+  rate_limited: "Çok sık istendi; biraz sonra tekrar deneyin.",
+  provider_rate_limited: "AI sağlayıcısı şu an yoğun; biraz sonra tekrar deneyin.",
+  provider_timeout: "Öneri zamanında tamamlanamadı.",
+  provider_outcome_unknown: "Öneri zamanında tamamlanamadı.",
+  invalid_suggestion: "AI'nın önerisi rubriğe uymadı; tekrar deneyebilirsiniz.",
+  provider_unavailable: "AI sağlayıcısına ulaşılamadı.",
+};
+
+/** Turkish message for an AI suggestion error code (problem+json or a stored error_code), if known. */
+export const aiSuggestionCodeText = (code: string | null | undefined): string | null =>
+  (code && AI_MESSAGES[code]) || null;
+
+/** Turkish message for an AI suggestion request error; falls back to the assignment messages. */
+export function aiSuggestionErrorText(error: unknown): string {
+  return (error instanceof ApiError && aiSuggestionCodeText(error.code)) || assignmentErrorText(error);
+}
 
 const MESSAGES: Record<string, string> = {
   deadline_passed: "Son teslim tarihi geçti.",

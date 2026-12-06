@@ -95,6 +95,33 @@ Approval request body is empty. Approval freezes the final grade and makes it vi
 
 Optional AI grading is a suggestion only: it must be stored and returned distinctly from teacher rubric scores, never change `final_grade`, never mark a submission approved/released, and never be represented as teacher-authored feedback. The AI endpoint and A's in-process evaluation interface are **not approved or implemented** by this draft. No external service or new infrastructure is implied.
 
+## 3a. AI suggestion implementation (Developer A, 2026-12-07) — still PROPOSED, needs A/B approval
+
+Implemented in `backend/app/assignments/ai.py` (migration `0008_assignment_ai`), **off by default**
+(`ASSIGNMENT_AI_SUGGESTIONS=false`). It sends the student's text to the configured LLM model
+(`LLM_GRADING_MODEL`, else `LLM_TUTOR_MODEL`), so a cloud model needs the institution's KVKK
+approval before it is turned on; a local model keeps the text on the machine.
+
+- `POST /assignment-submissions/{submission_id}/ai-grade-suggestion` (owning teacher/admin, no
+  body) → `201` suggestion. `GET` on the same path → the latest one, `404` if none.
+- Suggestion: `id, submission_id, state ("suggested"|"failed"), criteria [{criterion_id, points,
+  max_points, rationale}] | null, total_points, overall_rationale, error_code, model,
+  prompt_version, created_at, stale, label`. `stale` is true when the student changed the text
+  after the suggestion. `label` is the fixed text the UI must show with it.
+- Stored in its own table (`assignment_ai_suggestions`), one row per request. It never changes the
+  teacher's grade, its status or approval; it is never returned to the student. The UI may copy
+  only the suggested **points** into the teacher's form; rationale is never copied into feedback.
+- The student's text is untrusted input (fenced in the prompt; `app/llm/prompts/grading/v1.md`)
+  and the model's answer untrusted output: every rubric criterion exactly once, whole points
+  within its maximum, a rationale for each; anything else is refused (`502 invalid_suggestion`),
+  recorded as `failed`, never repaired.
+- Errors: `503 ai_suggestions_disabled`, `409 grade_finalized` (after approval), `429 rate_limited`
+  (per teacher, `ASSIGNMENT_AI_REQUESTS_PER_MINUTE`, `Retry-After`), `503 provider_rate_limited`
+  (`Retry-After`), `503 provider_unavailable`, `504 provider_timeout`, `502
+  provider_outcome_unknown`. Timeouts and unknown outcomes are recorded as `failed` and never
+  retried automatically.
+- The roster (`GET .../submissions`) carries `ai_suggestions_enabled` so the UI can hide the panel.
+
 ## 4. States and idempotency
 
 - Assignment: `draft` → `published` → `closed` (close/deadline transition details undecided).

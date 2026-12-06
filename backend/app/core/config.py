@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
     # silently switch provider, embedding space or refusal threshold.
     llm_tutor_model: str = "gemini/gemini-3.5-flash"
+    # Rubric suggestions for teachers (task "grading"); empty uses llm_tutor_model.
+    llm_grading_model: str | None = None
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
@@ -51,6 +53,10 @@ class Settings(BaseSettings):
     # Optional per-model attempt limit for AI practice quiz generation. When unset,
     # quizzes retain the shared LLM_TIMEOUT_SECONDS behavior.
     quiz_generation_timeout_seconds: float | None = Field(default=None, gt=0)
+    # AI rubric suggestions (M3, optional). Off by default: the student's text is sent to the
+    # configured LLM provider, which needs the institution's KVKK approval for a cloud model.
+    assignment_ai_suggestions: bool = False
+    assignment_ai_requests_per_minute: int = Field(default=6, ge=1)  # per teacher
     llm_max_output_tokens: int = 1200  # room for a structured lesson
     # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
     # Cloud calls get this effort level plus extra token headroom so the lesson is not cut
