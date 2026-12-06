@@ -15,11 +15,11 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 
 | Adım | Konu | Durum |
 | --- | --- | --- |
-| 2 | Programlar (Python 3.12, uv, FFmpeg, Docker, Ollama) | Sürüyor |
+| 2 | Programlar (Python 3.12, uv, FFmpeg, Docker, Ollama, WSL 2) | Tamam (WSL için yeniden başlatma bekliyor) |
 | 3 | Repo, `feature/twin-avatar` | Tamam |
 | 4 | Özel dosyalar yerine kondu | Tamam (Piper modeli henüz yok) |
-| 5 | SadTalker + CUDA torch + modeller | Bekliyor |
-| 6 | Rıza dosyası (`twin_video`) | Bekliyor — imzalı form bilgisi gerekli |
+| 5 | SadTalker + CUDA torch + modeller | Tamam — `True RTX 4060` |
+| 6 | Rıza dosyası (`twin_video`) | Tamam (form arşiv no'su bekleniyor) |
 | 7 | Docker (Postgres, Keycloak) + Ollama modelleri | Bekliyor |
 | 8 | Backend venv + `[voice]` + alembic + pytest | Bekliyor |
 | 9 | SadTalker tek başına ölçüm | Bekliyor |
@@ -50,8 +50,9 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 | Python | 3.12.10 | Kuruldu |
 | uv | 0.13.13 | Kuruldu |
 | FFmpeg (Gyan) | 9.1 | Kuruldu |
-| Ollama | 0.40.21 | Kuruluyor |
-| Docker Desktop | — | Sırada (WSL 2 + yeniden başlatma gerekecek) |
+| Ollama | 0.40.21 | Kuruldu |
+| Docker Desktop | 29.10.1 (Desktop 4.101.0) | Kuruldu |
+| WSL 2 | `wsl --install --no-distribution` | Kuruldu; yeniden başlatma gerekli |
 
 **Adım 3 — repo.** `C:\proje\siber-guvenlik-portali` klonlandı, `feature/twin-avatar`'a geçildi.
 En üst commit `a61cc4d feat(twin): the professor's talking avatar ...`, çalışma ağacı temiz.
@@ -68,3 +69,21 @@ kopyalardan alındı.
   11.4. adımda `scripts/ingest_pdf.py` ile oradan yüklenecek.
 - `git status --ignored`: `twin-data/` ve `voice-data/` yok sayılıyor; Git'e girmiyor.
 - Piper Türkçe modeli henüz yok; 8. adımda `piper.download_voices` ile indirilecek.
+
+**Adım 5 — SadTalker.** `C:\twin\SadTalker` (repo dışında), Python 3.10 ortamı `uv` ile.
+
+- torch 2.0.1 / torchvision 0.15.2 / torchaudio 2.0.2 (cu118) ve belgede sabitlenen bağımlılıklar
+  kuruldu.
+- `torch.cuda.is_available()` → `True NVIDIA GeForce RTX 4060 Laptop GPU`.
+- `basicsr` `functional_tensor` hatası **çıkmadı**: torchvision 0.15'te modül hâlâ var, yalnız
+  kullanımdan kalkma uyarısı veriyor. Yama gerekmedi. (torchvision ≥ 0.17'ye geçilirse gerekir.)
+- Model dosyaları (7 adet, ~1,7 GB) indi, hiçbiri 0 bayt değil:
+  `mapping_00109`, `mapping_00229`, `SadTalker_V0.0.2_256.safetensors`, `alignment_WFLW_4HG`,
+  `detection_Resnet50_Final`, `parsing_parsenet`, `GFPGANv1.4`.
+
+**Adım 6 — rıza dosyası.** `twin-data/riza.json` oluşturuldu (Git dışında); kapsamlar
+`tutor_answers`, `twin_video`; `expires_on` 2027-06-30. Developer A, projenin Hoca'ya teslim
+edileceğini ve rızada sorun olmadığını bildirdi. Kayıttaki `document_ref` imzalı formun arşiv
+numarası değil, bu beyanı gösteriyor; numara gelince güncellenecek.
+
+**Sıradaki:** WSL 2'nin etkinleşmesi için yeniden başlatma → Docker Desktop ilk açılış → adım 7.
