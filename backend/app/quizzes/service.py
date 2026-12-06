@@ -174,6 +174,14 @@ async def get_quiz(
     if quiz is None:
         raise QuizNotFound
     course = await _course_for_user(session, quiz.course_id, identity, user_id)
+    if quiz.mode == QuizMode.PRACTICE.value:
+        # Practice material and attempts are private to the enrolled student who requested it.
+        # A teacher who owns the course must not gain access to practice answer keys/results.
+        if "student" not in identity.roles or quiz.created_by_user_id != user_id:
+            raise QuizNotFound
+        if quiz.status != QuizStatus.PUBLISHED.value and not allow_archived:
+            raise QuizNotFound
+        return quiz
     if _is_owner(course, identity, user_id):
         return quiz
     student_visible = quiz.status == QuizStatus.PUBLISHED.value or (
@@ -294,7 +302,7 @@ async def start_attempt(
             raise QuizIdempotencyConflict("client_request_id was already used for another quiz.")
         return existing, True
 
-    if quiz.status != QuizStatus.PUBLISHED.value or quiz.mode != QuizMode.TEACHER.value:
+    if quiz.status != QuizStatus.PUBLISHED.value:
         raise QuizNotFound
 
     now = datetime.now(UTC)
@@ -528,7 +536,10 @@ async def get_attempt(
     if attempt is None:
         raise QuizNotFound
     course = await _course_for_user(session, attempt.quiz.course_id, identity, user_id)
-    if attempt.user_id != user_id and not _is_owner(course, identity, user_id):
+    if attempt.quiz.mode == QuizMode.PRACTICE.value:
+        if "student" not in identity.roles or attempt.user_id != user_id:
+            raise QuizNotFound
+    elif attempt.user_id != user_id and not _is_owner(course, identity, user_id):
         raise QuizNotFound
     return attempt
 
@@ -588,6 +599,8 @@ async def list_teacher_attempts(
     course = await _course_for_user(session, quiz.course_id, identity, user_id)
     if not _is_owner(course, identity, user_id):
         raise QuizForbidden
+    if quiz.mode != QuizMode.TEACHER.value:
+        raise QuizNotFound
     filters = [QuizAttempt.quiz_id == quiz_id, QuizAttempt.mode == QuizMode.TEACHER.value]
     total = await session.scalar(select(func.count()).select_from(QuizAttempt).where(*filters))
     result = await session.execute(

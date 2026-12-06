@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
 from app.db.session import get_db_session
-from app.quizzes import service
+from app.quizzes import practice, service
 from app.quizzes.schemas import (
     AnswersUpdate,
     AttemptStartRequest,
@@ -17,6 +17,9 @@ from app.quizzes.schemas import (
     QuizStudentRead,
     QuizTeacherRead,
     QuizUpdate,
+    PracticeQuizGenerateRequest,
+    PracticeQuizList,
+    PracticeQuizRead,
     TeacherAttemptList,
 )
 
@@ -55,6 +58,81 @@ def _raise_api_error(exc: Exception) -> None:
             status_code=422, detail=str(exc), problem_code="validation_error"
         ) from exc
     raise exc
+
+
+def _raise_practice_error(exc: Exception) -> None:
+    if isinstance(exc, practice.PracticeQuizNotFound):
+        raise QuizApiException(status_code=404, detail="Practice quiz resource not found.", problem_code="resource_not_found") from exc
+    if isinstance(exc, practice.PracticeQuizForbidden):
+        raise QuizApiException(status_code=403, detail="An enrolled student role is required.", problem_code="student_role_required") from exc
+    if isinstance(exc, practice.PracticeQuizGenerationError):
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        error = QuizApiException(status_code=exc.status_code, detail=str(exc), problem_code=exc.code)
+        error.headers = headers
+        error.retryable = exc.retryable
+        raise error from exc
+    raise exc
+
+
+@router.post(
+    "/courses/{course_id}/practice-quizzes",
+    response_model=PracticeQuizRead,
+    status_code=201,
+)
+async def generate_practice_quiz(
+    course_id: UUID,
+    payload: PracticeQuizGenerateRequest,
+    response: Response,
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> PracticeQuizRead:
+    try:
+        quiz, replayed = await practice.generate_practice_quiz(
+            session, course_id=course_id, identity=identity, payload=payload
+        )
+        if replayed:
+            response.status_code = 200
+        return quiz
+    except (practice.PracticeQuizNotFound, practice.PracticeQuizForbidden, practice.PracticeQuizGenerationError) as exc:
+        _raise_practice_error(exc)
+
+
+@router.get(
+    "/courses/{course_id}/practice-quizzes/{quiz_id}",
+    response_model=PracticeQuizRead,
+)
+async def get_practice_quiz(
+    course_id: UUID,
+    quiz_id: UUID,
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> PracticeQuizRead:
+    try:
+        return await practice.get_practice_quiz(
+            session, course_id=course_id, quiz_id=quiz_id, identity=identity
+        )
+    except (practice.PracticeQuizNotFound, practice.PracticeQuizForbidden) as exc:
+        _raise_practice_error(exc)
+
+
+@router.get(
+    "/courses/{course_id}/practice-quizzes",
+    response_model=PracticeQuizList,
+)
+async def list_practice_quizzes(
+    course_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> PracticeQuizList:
+    try:
+        items, total = await practice.list_practice_quizzes(
+            session, course_id=course_id, identity=identity, limit=limit, offset=offset
+        )
+        return PracticeQuizList(items=items, total=total, limit=limit, offset=offset)
+    except (practice.PracticeQuizNotFound, practice.PracticeQuizForbidden) as exc:
+        _raise_practice_error(exc)
 
 
 @router.post(
