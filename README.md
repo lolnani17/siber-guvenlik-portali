@@ -210,6 +210,24 @@ python scripts/run_eval.py evals/nist_tr.jsonl --course-id <ders-uuid>   # kendi
 
 Öğrenciler tutor'a B'nin API'si üzerinden ulaşır (`/api/v1/tutor/conversations`, [sözleşme](docs/contracts/tutor.md)). RAG sağlayıcısını açmak için `.env` içinde `TUTOR_PROVIDER_MODE=rag`; kaynaklar derse bağlı yüklenmelidir (`ingest_pdf.py ... --course-id <UUID>`). Prompt'lar `backend/app/llm/prompts/<görev>/v<n>.md` altında sürümlenir. Her LLM çağrısı model, prompt sürümü, token ve gecikme bilgisini loglar; mesaj içeriği ve anahtarlar loglanmaz.
 
+### Gemini anahtarını bağlama
+
+Her geliştirici kendi anahtarını kendi makinesine koyar. **Anahtar Git'e, mesaja, PR'a ya da ekran görüntüsüne girmez.** Sızdığından şüphelenirseniz https://aistudio.google.com/apikey adresinden silip yenisini alın.
+
+1. https://aistudio.google.com/apikey adresinden ücretsiz anahtar alın.
+2. Anahtarı geliştirme için repo kökündeki `.env` dosyasına, sınıf demosu için `.env.demo` dosyasına yazın: `LLM_API_KEY=...`. İki dosya da Git'te yok sayılır.
+3. Bağlantıyı deneyin. Komut her modeli küçük bir istekle dener ve yalnız durum yazar; anahtarı ya da sağlayıcının hata metnini göstermez:
+
+   ```sh
+   cd backend
+   .venv/bin/python scripts/check_llm.py                       # .env
+   .venv/bin/python scripts/check_llm.py --env-file ../.env.demo
+   ```
+
+   Windows'ta `.venv\Scripts\python scripts\check_llm.py`. Birincil model "çalışıyor" değilse komut 1 ile çıkar ve sebebi yazar: anahtar geçersiz, kota dolu, model bulunamadı ya da ulaşılamıyor. Yerel `gemma3:4b` ilk çağrıda belleğe yüklendiği için 8 GB RAM'de 15-60 sn sürebilir.
+
+Ücretsiz katmanda `gemini-3.5-flash` günde yaklaşık 20 istekle sınırlı; dolunca cevaplar `flash-lite`'tan gelir. Gerçek öğrenci verisi göndermeden önce kurumun KVKK onayı gerekir.
+
 ### Sesli ikiz (aşama 3a, genel sesle)
 
 Öğrenci sorusunu sesle sorabilir, cevabı dinleyebilir. İki model de yerelde çalışır; öğrencinin sesi dışarı gitmez.

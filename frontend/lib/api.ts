@@ -7,6 +7,7 @@ export class ApiError extends Error {
     readonly code: string,
     readonly retryAfter: number | null = null,
     readonly pendingMessageId: string | null = null,
+    readonly retryable = false,
   ) {
     super(`${status} ${code}`);
   }
@@ -69,11 +70,17 @@ export async function request<T>(token: string, path: string, init: RequestInit 
   }
   if (!response.ok) {
     let code = response.status === 401 ? "unauthorized" : `http_${response.status}`;
+    let retryable = false;
     try {
-      code = (await response.json()).code ?? code;
+      const problem: unknown = await response.json();
+      if (problem && typeof problem === "object") {
+        const body = problem as { code?: unknown; retryable?: unknown };
+        if (typeof body.code === "string") code = body.code;
+        retryable = body.retryable === true;
+      }
     } catch {}
     const retry = Number(response.headers.get("Retry-After")) || null;
-    throw new ApiError(response.status, code, retry);
+    throw new ApiError(response.status, code, retry, null, retryable);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

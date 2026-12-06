@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -85,7 +86,24 @@ class MessageRead(BaseModel):
     is_mock: bool = False
     error_code: str | None = None
     retryable: bool = False
+    feedback: int | None = None
     created_at: datetime
+
+
+class FeedbackUpdate(BaseModel):
+    """1 = helpful, -1 = not helpful, null = take the rating back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: Literal[-1, 1] | None
+
+    @field_validator("rating", mode="before")
+    @classmethod
+    def reject_booleans(cls, value: object) -> object:
+        # True == 1 in Python, so the Literal alone would accept {"rating": true}.
+        if isinstance(value, bool):
+            raise ValueError("rating must be 1, -1 or null")
+        return value
 
 
 class ConversationMessages(BaseModel):
