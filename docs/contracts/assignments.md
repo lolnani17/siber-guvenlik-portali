@@ -100,7 +100,9 @@ Optional AI grading is a suggestion only: it must be stored and returned distinc
 Implemented in `backend/app/assignments/ai.py` (migration `0008_assignment_ai`), **off by default**
 (`ASSIGNMENT_AI_SUGGESTIONS=false`). It sends the student's text to the configured LLM model
 (`LLM_GRADING_MODEL`, else `LLM_TUTOR_MODEL`), so a cloud model needs the institution's KVKK
-approval before it is turned on; a local model keeps the text on the machine.
+approval before it is turned on; a local model keeps the text on the machine. A set
+`LLM_GRADING_MODEL` is used alone: `LLM_FALLBACK_MODELS` is not tried, so a local grading model
+never falls back to a cloud provider. Without it, grading follows the tutor model and its fallbacks.
 
 - `POST /assignment-submissions/{submission_id}/ai-grade-suggestion` (owning teacher/admin, no
   body) → `201` suggestion. `GET` on the same path → the latest one, `404` if none.

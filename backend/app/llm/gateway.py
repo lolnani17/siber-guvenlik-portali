@@ -98,8 +98,11 @@ def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
         # The OpenAI SDK otherwise resends on a dropped connection or timeout, unseen by us.
         "max_retries": 0,
     }
+    # A dedicated grading model is a deliberate choice of where student text may go (e.g. a
+    # local model for KVKK); falling back to the shared, possibly cloud, chain would undo it.
+    fallbacks = [] if task == "grading" and settings.llm_grading_model else settings.llm_fallback_models
     attempts = []
-    for position, model in enumerate([_model_for(task, settings), *settings.llm_fallback_models]):
+    for position, model in enumerate([_model_for(task, settings), *fallbacks]):
         options = dict(shared)
         if model.startswith("ollama"):
             options["num_ctx"] = settings.llm_context_tokens

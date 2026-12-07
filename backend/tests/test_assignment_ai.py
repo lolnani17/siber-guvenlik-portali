@@ -74,6 +74,20 @@ def test_grading_uses_its_own_model_or_falls_back_to_the_tutor_model():
     assert _model_for("grading", Settings(_env_file=None, llm_grading_model="m/grade")) == "m/grade"
 
 
+def test_a_dedicated_grading_model_never_falls_back_to_the_shared_chain():
+    # A local grading model is chosen to keep student text on the machine (KVKK); a cloud
+    # fallback in LLM_FALLBACK_MODELS must not receive it when the local model fails.
+    chain = ["gemini/gemini-3.5-flash-lite", "ollama_chat/gemma3:4b"]
+    local = Settings(_env_file=None, llm_grading_model="ollama_chat/qwen2.5:7b",
+                     llm_fallback_models=chain, llm_api_key="k")
+    assert [m for m, _ in gateway._attempts("grading", local)] == ["ollama_chat/qwen2.5:7b"]
+    # Without a dedicated model, grading follows the tutor chain; the tutor is unchanged.
+    shared = Settings(_env_file=None, llm_tutor_model="gemini/gemini-3.5-flash",
+                      llm_fallback_models=chain, llm_api_key="k")
+    assert [m for m, _ in gateway._attempts("grading", shared)] == ["gemini/gemini-3.5-flash", *chain]
+    assert [m for m, _ in gateway._attempts("tutor", local)] == [local.llm_tutor_model, *chain]
+
+
 def test_suggestions_are_off_by_default_and_the_prompt_fences_the_student_text():
     assert Settings(_env_file=None).assignment_ai_suggestions is False
     prompt = gateway.load_prompt("grading", ai.PROMPT_VERSION).text
