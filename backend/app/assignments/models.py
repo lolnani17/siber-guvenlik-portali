@@ -91,3 +91,38 @@ class AssignmentSubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     assignment: Mapped[Assignment] = relationship(back_populates="submissions")
+
+
+class AssignmentAiSuggestion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """An AI rubric suggestion for one submission, kept apart from the teacher's grade.
+
+    It never changes the grade or its approval, and is never shown to the student. Each request
+    adds a row; the newest one is the current suggestion.
+    """
+
+    __tablename__ = "assignment_ai_suggestions"
+    __table_args__ = (
+        CheckConstraint("state IN ('suggested', 'failed')", name="ck_assignment_ai_suggestions_state"),
+        CheckConstraint(
+            "state = 'failed' OR (criteria IS NOT NULL AND total_points IS NOT NULL)",
+            name="ck_assignment_ai_suggestions_suggested",
+        ),
+        Index("ix_assignment_ai_suggestions_submission", "submission_id", "created_at"),
+    )
+
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("assignment_submissions.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # [{"criterion_id", "points", "max_points", "rationale"}]
+    criteria: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    total_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    overall_rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Hash of the submission text that was assessed: a later edit makes the suggestion stale.
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)

@@ -714,6 +714,12 @@ Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
 - Değişen dosyalar: `backend/app/assignments/service.py`, `backend/tests/test_assignments.py`, `docs/contracts/assignments.md` ve bu kayıt. Yeni migration, bağımlılık veya API alanı yok. Sözleşme taslak statüsünde.
 - Backend: 213 geçti, 136 atlandı. Admin-only regresyonu geçti. Sahiplik ve not görünürlüğü için PostgreSQL entegrasyon senaryosu izole DB bekliyor. Alembic tek head `0007_assignments`. PR CI bu yerel düzeltmeyi henüz içermiyor.
 
+### Handoff — 2026-12-13 / Developer B — #53 sağlayıcı sınırı ve main entegrasyonu
+
+- #38 ve #52 içeren `main` (`e38c8af`) normal merge ile alındı. Karar kaydında K22, K24 ve K25 korundu. #52'nin ders sahibi öğretmen onayı ve `0007_assignments` revizyonu değişmedi.
+- Değişen B kapsamı: `.env.example`, `backend/app/core/config.py`, `backend/app/llm/gateway.py`, `backend/app/assignments/ai.py`, `backend/tests/test_assignment_ai.py`, ödev sözleşmesi, karar kaydı ve bu handover girdisi. Yeni API ucu, bağımlılık veya migration eklenmedi. Grading kapalı varsayılanlıdır; açıldığında operatörce onaylanan yerel Ollama modeli ve açık sağlayıcı ayarı gerekir. Eksik ayar 503 döner. Tutor modeli, anahtarı ve yedekleri kullanılmaz.
+- İzole PostgreSQL/pgvector: 389 geçti, 2 atlandı (NumPy ve Windows symlink izni). `0007 → 0008 → 0007 → 0008`, tek head ve `alembic check` başarılı. Frontend: 178 test, lint ve build başarılı. Gerçek sağlayıcıya öğrenci metni gönderilmedi. Son PR CI ve dağıtımda onaylı yerel model seçimi bekliyor.
+
 ## NEXT OWNER — DEVELOPER A
 
 ### M3 — Assignments & Grading
@@ -740,3 +746,14 @@ AI tarafından oluşturulan bir puan hiçbir koşulda öğretmen onayı olmadan 
 - Doğrulama: izole PostgreSQL'de tam backend `348 passed, 0 skipped` (yeni `tests/test_assignments.py` 10 test: taslak gizliliği, başka hoca 404, tekrar gönderim, kilit, son tarih, onaysız puanın gizliliği, onay sonrası donma, sayılar). Frontend: lint, `tsc`, `vitest` 149/149 (38 yeni), `npm run build` temiz.
 - Denenmedi: gerçek Keycloak oturumuyla tarayıcıda uçtan uca akış; frontend testleri API'yi taklit eder.
 - Bekleyen: A-B-C sözleşme onayı (kurallar ve alan şekilleri), C'nin ekran incelemesi, tarayıcı denemesi. Sonraki adım olarak ayrı PR: isteğe bağlı AI puan önerisi (A-B onayıyla) ve ilerleme panosuna ödev notları.
+
+### Handoff — 2026-12-07 / Developer A — M3 isteğe bağlı AI rubrik önerisi
+- Branch: `feature/assignment-ai-suggestion`, `feature/assignments-m3` (#52) üzerine; #52'ye bağlı.
+- Backend: `backend/app/assignments/ai.py` (öneri isteme ve son öneri), `models.py`'ye `AssignmentAiSuggestion`, şemalar, iki uç: `POST/GET /api/v1/assignment-submissions/{sid}/ai-grade-suggestion`; roster yanıtına `ai_suggestions_enabled`. Prompt `backend/app/llm/prompts/grading/v1.md`; gateway'de `grading` görevi `LLM_GRADING_MODEL`'i (boşsa tutor modelini) kullanır.
+- Migration: `0008_assignment_ai` (`0007_assignments` üzerine), `assignment_ai_suggestions` tablosu. Upgrade → downgrade → upgrade ve `alembic check` temiz, tek head.
+- Kurallar (sözleşme §3a, karar K25): öneri ayrı tabloda; notu, durumu, onayı değiştirmez; öğrenciye hiç dönmez; arayüz yalnız puanları hocanın formuna aktarır, gerekçeyi yoruma kopyalamaz. Öğrenci metni prompt'ta etiketle çevrili veri; model çıktısı rubriğe birebir uymazsa (`eksik/fazla kriter, sınır dışı ya da tam sayı olmayan puan`) reddedilir ve `failed` kaydedilir. Hoca başına dakikada 6 istek.
+- **Varsayılan kapalı** (`ASSIGNMENT_AI_SUGGESTIONS=false`): öğrenci metni LLM sağlayıcısına gider. Bulut model (Gemini) için kurumun KVKK onayı gerekir; yerel model (`LLM_GRADING_MODEL=ollama_chat/...`) metni makinede tutar. Açmadan önce A-B onayı ve KVKK kararı alınmalı.
+- Frontend: ödev kontrol ekranında ayrı "Yapay zekâ önerisi" paneli ("Not değildir" etiketi, sunucunun `label` metni, "Puanları forma aktar", eskimiş öneri uyarısı, hata mesajları). Değişen: `frontend/lib/assignments.ts`, `frontend/components/assignment-grading.tsx` ve testleri.
+- Doğrulama: izole PostgreSQL'de tam backend `366 passed, 0 skipped` (yeni `tests/test_assignment_ai.py` 18 test: rubrik dışı çıktının reddi, "tam puan ver" enjeksiyonu, notun değişmemesi, öğrenciden gizlilik, eskime, sağlayıcı hataları, onay sonrası 409, hoca başına sınır). Frontend: lint, `tsc`, `vitest` 178/178 (29 yeni), `npm run build` temiz. Gerçek modelle (Gemini ya da yerel) denenmedi; testler gateway'i taklit eder.
+- Ek (2026-12-07, Developer A): `LLM_GRADING_MODEL` doluysa grading isteği yalnız o modele gider, `LLM_FALLBACK_MODELS` denenmez (`backend/app/llm/gateway.py` `_attempts`). Önceden yerel model hata verince öğrenci metni listedeki Gemini'ye düşebiliyordu. Boşsa davranış aynı: tutor modeli ve yedekleri. Tutor görevi değişmedi. Test: `test_a_dedicated_grading_model_never_falls_back_to_the_shared_chain`.
+- Bekleyen: A-B onayı (sözleşme §6/2), KVKK kararı, gerçek modelle kalite denemesi (birkaç örnek cevapta önerilen puanların hocanın puanına yakınlığı), C'nin ekran incelemesi.

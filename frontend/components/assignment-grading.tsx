@@ -1,17 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Notice, primaryButton, textLink } from "@/components/shell";
+import { ApiError } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import {
+  aiSuggestionCodeText,
+  aiSuggestionErrorText,
   approveGrade,
   assignmentErrorText,
   formatDateTime,
+  getAiGradeSuggestion,
   getAssignment,
   listSubmissions,
   parsePoints,
+  requestAiGradeSuggestion,
   saveGrade,
+  type AiCriterionSuggestion,
+  type AiGradeSuggestion,
   type Assignment,
   type RosterItem,
   type TeacherSubmission,
@@ -45,6 +52,7 @@ export function AssignmentGrading({ courseId, assignmentId }: { courseId: string
   const { token, handleAuthError } = useSession();
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [roster, setRoster] = useState<RosterItem[] | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +63,7 @@ export function AssignmentGrading({ courseId, assignmentId }: { courseId: string
         if (!active) return;
         setAssignment(loaded);
         setRoster(list.items);
+        setAiEnabled(list.ai_suggestions_enabled === true);
         const first = list.items.find((item) => item.submission) ?? list.items[0];
         setSelectedId(first?.student.user_id ?? null);
       })
@@ -143,6 +152,7 @@ export function AssignmentGrading({ courseId, assignmentId }: { courseId: string
               assignment={assignment}
               item={selected}
               submission={selected.submission}
+              aiEnabled={aiEnabled}
               onUpdated={replace}
             />
           )}
@@ -158,11 +168,13 @@ function SubmissionReview({
   assignment,
   item,
   submission,
+  aiEnabled,
   onUpdated,
 }: {
   assignment: Assignment;
   item: RosterItem;
   submission: TeacherSubmission;
+  aiEnabled: boolean;
   onUpdated: (item: RosterItem) => void;
 }) {
   const { token, handleAuthError } = useSession();
@@ -190,6 +202,21 @@ function SubmissionReview({
 
   function update(id: string, patch: Partial<Row>) {
     setRows((all) => ({ ...all, [id]: { ...all[id]!, ...patch } }));
+    setDirty(true);
+    setSaved(false);
+    setConfirming(false);
+  }
+
+  /** Copies only the suggested points into the editable form; feedback stays the teacher's own. Nothing is saved. */
+  function applySuggestedPoints(criteria: readonly AiCriterionSuggestion[]) {
+    setRows((all) => {
+      const next = { ...all };
+      for (const suggested of criteria) {
+        const row = next[suggested.criterion_id];
+        if (row) next[suggested.criterion_id] = { ...row, points: String(suggested.points) };
+      }
+      return next;
+    });
     setDirty(true);
     setSaved(false);
     setConfirming(false);
@@ -372,6 +399,205 @@ function SubmissionReview({
           </div>
         )}
       </form>
+
+      {aiEnabled && !approved && (
+        <AiSuggestionPanel assignment={assignment} submissionId={submission.id} onApplyPoints={applySuggestedPoints} />
+      )}
     </div>
+  );
+}
+
+const secondaryButton =
+  "inline-flex h-11 items-center rounded-lg border border-accent px-5 text-[15px] font-semibold text-accent hover:bg-accent-soft disabled:opacity-40";
+
+/**
+ * "Yapay zekâ önerisi": the latest AI rubric suggestion for one submission. It is advisory only —
+ * kept apart from the teacher's form, never saved or approved here, and its rationale never
+ * becomes teacher feedback. Mounted per submission, so one student's suggestion cannot leak to another.
+ */
+function AiSuggestionPanel({
+  assignment,
+  submissionId,
+  onApplyPoints,
+}: {
+  assignment: Assignment;
+  submissionId: string;
+  onApplyPoints: (criteria: readonly AiCriterionSuggestion[]) => void;
+}) {
+  const { token, handleAuthError } = useSession();
+  const [suggestion, setSuggestion] = useState<AiGradeSuggestion | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [requesting, setRequesting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryIn, setRetryIn] = useState(0);
+  const [applied, setApplied] = useState(false);
+  // Responses are only applied while this panel still shows the submission they were made for.
+  const current = useRef<string | null>(null);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    current.current = submissionId;
+    let active = true;
+    // loading starts true; the panel remounts per submission (SubmissionReview is keyed by id).
+    getAiGradeSuggestion(token(), submissionId)
+      .then((latest) => {
+        if (active && current.current === submissionId) setSuggestion(latest ?? null);
+      })
+      .catch((e) => {
+        if (!active || current.current !== submissionId) return;
+        handleAuthError(e);
+        setError(aiSuggestionErrorText(e));
+      })
+      .finally(() => {
+        if (active && current.current === submissionId) setLoading(false);
+      });
+    return () => {
+      active = false;
+      current.current = null;
+    };
+  }, [token, submissionId, handleAuthError]);
+
+  useEffect(() => {
+    if (retryIn <= 0) return;
+    const timer = setTimeout(() => setRetryIn((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [retryIn]);
+
+  async function requestSuggestion() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const forId = submissionId;
+    setRequesting(true);
+    setError(null);
+    setRetryIn(0);
+    setApplied(false);
+    try {
+      const created = await requestAiGradeSuggestion(token(), forId);
+      if (current.current === forId) setSuggestion(created);
+    } catch (err) {
+      if (current.current !== forId) return;
+      handleAuthError(err);
+      setError(aiSuggestionErrorText(err));
+      if (err instanceof ApiError && err.retryAfter && (err.code === "rate_limited" || err.code === "provider_rate_limited")) {
+        setRetryIn(err.retryAfter);
+      }
+    } finally {
+      inFlight.current = false;
+      if (current.current === forId) setRequesting(false);
+    }
+  }
+
+  const description = (criterionId: string) =>
+    assignment.rubric.find((criterion) => criterion.criterion_id === criterionId)?.description ?? criterionId;
+  const suggested = suggestion?.state === "suggested" && suggestion.criteria ? suggestion : null;
+  const failed = suggestion?.state === "failed" ? suggestion : null;
+  const buttonLabel = failed ? "Tekrar dene" : suggestion ? "Yeni öneri iste" : "AI önerisi iste";
+
+  return (
+    <section
+      aria-label="Yapay zekâ önerisi"
+      className="rounded-xl border-2 border-dashed border-border-strong bg-soft p-5"
+    >
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h3 className="text-lg font-semibold">Yapay zekâ önerisi</h3>
+        <span className="rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink-2">
+          Not değildir
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-muted">
+        Öneri kaydedilmez ve öğrenciye gösterilmez. Notu yalnızca siz kaydedip onaylayabilirsiniz.
+      </p>
+
+      {loading ? (
+        <p role="status" className="mt-4 text-sm text-muted">Son öneri yükleniyor…</p>
+      ) : suggested ? (
+        <div className="mt-4 space-y-3" data-testid="ai-suggestion">
+          <p className="text-sm font-semibold text-ink-2">{suggested.label}</p>
+          <ul className="space-y-3">
+            {suggested.criteria!.map((criterion) => (
+              <li key={criterion.criterion_id} className="rounded-lg border border-border bg-surface p-4">
+                <div className="flex flex-wrap items-baseline gap-3">
+                  <span className="text-sm font-semibold">{description(criterion.criterion_id)}</span>
+                  <span className="ml-auto text-sm" data-testid={`ai-points-${criterion.criterion_id}`}>
+                    {criterion.points} / {criterion.max_points}
+                  </span>
+                </div>
+                <p className="mt-2 text-sm text-ink-2">
+                  <span className="font-semibold text-muted">Gerekçe: </span>
+                  <span className="whitespace-pre-wrap">{criterion.rationale}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm">
+            Önerilen toplam:{" "}
+            <span className="font-semibold" data-testid="ai-total">
+              {suggested.total_points ?? suggested.criteria!.reduce((sum, c) => sum + c.points, 0)} / {assignment.max_points}
+            </span>
+          </p>
+          {suggested.overall_rationale && (
+            <p className="text-sm text-ink-2">
+              <span className="font-semibold text-muted">Genel gerekçe: </span>
+              <span className="whitespace-pre-wrap">{suggested.overall_rationale}</span>
+            </p>
+          )}
+          <p className="text-xs text-muted" data-testid="ai-meta">
+            {[suggested.model, formatDateTime(suggested.created_at)].filter(Boolean).join(" · ")}
+          </p>
+          {suggested.stale && (
+            <Notice icon="alert">Öğrenci metni bu öneriden sonra değişti; yeni öneri isteyin.</Notice>
+          )}
+        </div>
+      ) : failed ? (
+        <div className="mt-4 space-y-1">
+          <p className="text-sm font-semibold text-accent">Son öneri başarısız oldu.</p>
+          {aiSuggestionCodeText(failed.error_code) && (
+            <p className="text-sm text-muted">{aiSuggestionCodeText(failed.error_code)}</p>
+          )}
+          <p className="text-xs text-muted">{failed.label}</p>
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted">Bu teslim için henüz öneri istenmedi.</p>
+      )}
+
+      {error && (
+        <div className="mt-4">
+          <Notice icon="alert">
+            {error}
+            {retryIn > 0 && ` (${retryIn} sn sonra tekrar deneyebilirsiniz.)`}
+          </Notice>
+        </div>
+      )}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <button
+          type="button"
+          className={secondaryButton}
+          disabled={loading || requesting || retryIn > 0}
+          onClick={() => void requestSuggestion()}
+        >
+          {buttonLabel}
+        </button>
+        {suggested && (
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={suggested.stale || requesting}
+            onClick={() => {
+              onApplyPoints(suggested.criteria!);
+              setApplied(true);
+            }}
+          >
+            Puanları forma aktar
+          </button>
+        )}
+        {requesting && <span role="status" className="text-sm text-muted">Öneri hazırlanıyor…</span>}
+        {applied && !requesting && (
+          <span role="status" className="text-sm text-muted">
+            Puanlar forma aktarıldı. Kontrol edip “Taslak puanı kaydet” ile kaydedin.
+          </span>
+        )}
+      </div>
+    </section>
   );
 }

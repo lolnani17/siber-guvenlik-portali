@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
+  aiSuggestionErrorText,
   approveGrade,
   assignCriterionIds,
   assignmentErrorText,
   createAssignment,
+  getAiGradeSuggestion,
   getAssignment,
   getMySubmission,
   isoToLocalInput,
@@ -13,6 +15,7 @@ import {
   localInputToIso,
   parsePoints,
   publishAssignment,
+  requestAiGradeSuggestion,
   rubricTotal,
   saveGrade,
   slugify,
@@ -84,6 +87,60 @@ describe("M3 assignments API client", () => {
   it("keeps problem+json codes for conflicts", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => problem(409, "deadline_passed")));
     await expect(submitMySubmission("token", "a-1", "req-1", "x")).rejects.toMatchObject({ status: 409, code: "deadline_passed" });
+  });
+});
+
+describe("AI grade suggestion client", () => {
+  const suggestion = {
+    id: "ai-1", submission_id: "s/1", state: "suggested", criteria: [], total_points: 0, overall_rationale: null,
+    error_code: null, model: "m", prompt_version: "v1", created_at: "2026-12-06T10:00:00Z", stale: false, label: "Öneri",
+  };
+
+  it("loads the latest suggestion and requests a new one without a body", async () => {
+    const fetchMock = vi.fn<FetchCall>(async () => ok(suggestion, 201));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(getAiGradeSuggestion("token", "s/1")).resolves.toMatchObject({ id: "ai-1" });
+    await expect(requestAiGradeSuggestion("token", "s/1")).resolves.toMatchObject({ id: "ai-1", state: "suggested" });
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? "GET", call[1]?.body])).toEqual([
+      ["/api/v1/assignment-submissions/s%2F1/ai-grade-suggestion", "GET", undefined],
+      ["/api/v1/assignment-submissions/s%2F1/ai-grade-suggestion", "POST", undefined],
+    ]);
+    expect(fetchMock.mock.calls[1]![1]?.headers).toMatchObject({ Authorization: "Bearer token" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a missing suggestion (404) as none yet", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => problem(404, "resource_not_found")));
+    await expect(getAiGradeSuggestion("token", "s-1")).resolves.toBeNull();
+  });
+
+  it("does not hide other errors when loading a suggestion", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => problem(403, "insufficient_role")));
+    await expect(getAiGradeSuggestion("token", "s-1")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("keeps the code and Retry-After of a rate-limited request", async () => {
+    const fetchMock = vi.fn<FetchCall>(
+      async () => new Response(JSON.stringify({ code: "rate_limited" }), { status: 429, headers: { "Retry-After": "30" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(requestAiGradeSuggestion("token", "s-1")).rejects.toMatchObject({ status: 429, code: "rate_limited", retryAfter: 30 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["ai_suggestions_disabled", 409, "AI önerisi bu sunucuda kapalı."],
+    ["grade_finalized", 409, "Not onaylandı; öneri artık gerekmiyor."],
+    ["rate_limited", 429, "Çok sık istendi; biraz sonra tekrar deneyin."],
+    ["provider_rate_limited", 503, "AI sağlayıcısı şu an yoğun; biraz sonra tekrar deneyin."],
+    ["provider_timeout", 504, "Öneri zamanında tamamlanamadı."],
+    ["provider_outcome_unknown", 502, "Öneri zamanında tamamlanamadı."],
+    ["invalid_suggestion", 502, "AI'nın önerisi rubriğe uymadı; tekrar deneyebilirsiniz."],
+    ["provider_unavailable", 503, "AI sağlayıcısına ulaşılamadı."],
+    ["insufficient_role", 403, "Bu işlem için yetkin yok."],
+    ["network_error", 0, "Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene."],
+  ])("maps %s", (code, status, text) => {
+    expect(aiSuggestionErrorText(new ApiError(status, code))).toBe(text);
   });
 });
 
