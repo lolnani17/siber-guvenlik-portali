@@ -2,14 +2,17 @@
 
 import json
 
+import httpx
+
 import pytest
+from fastapi.testclient import TestClient
 
 from app.assignments import ai
 from app.core.config import Settings, get_settings
 from app.llm import gateway
-from app.llm.gateway import Completion, LLMRateLimited, LLMTimeout, _model_for
+from app.llm.gateway import Completion, LLMError, LLMRateLimited, LLMTimeout
 from app.main import app
-from tests.test_assignments import RUBRIC, _published, _submit, assignment_database, scenario  # noqa: F401
+from tests.test_assignments import RUBRIC, _grade, _published, _submit, assignment_database, scenario  # noqa: F401
 
 RUBRIC_DB = [{**c} for c in RUBRIC]  # correctness /6, example /4
 
@@ -69,23 +72,56 @@ def test_anything_outside_the_rubric_is_refused_not_repaired(raw):
         ai.parse_suggestion(raw, RUBRIC_DB)
 
 
-def test_grading_uses_its_own_model_or_falls_back_to_the_tutor_model():
-    assert _model_for("grading", Settings(_env_file=None, llm_tutor_model="m/tutor")) == "m/tutor"
-    assert _model_for("grading", Settings(_env_file=None, llm_grading_model="m/grade")) == "m/grade"
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [
+        (None, None),
+        (None, "ollama_chat/qwen2.5:7b"),
+        ("ollama_chat", None),
+        ("gemini", "gemini/gemini-3.5-flash"),
+        ("ollama_chat", "gemini/gemini-3.5-flash"),
+        ("ollama_chat", "ollama_chat/"),
+        ("ollama_chat", "ollama_chat/model:20b-cloud"),
+    ],
+)
+@pytest.mark.anyio
+async def test_unapproved_or_missing_grading_settings_never_dispatch(monkeypatch, provider, model):
+    async def unexpected_dispatch(**kwargs):
+        pytest.fail("Assignment text reached the provider")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", unexpected_dispatch)
+    settings = Settings(
+        _env_file=None, llm_grading_provider=provider, llm_grading_model=model,
+        llm_api_key="test-only", llm_fallback_models=["gemini/gemini-3.5-flash-lite"],
+    )
+    with pytest.raises(LLMError, match="No approved local grading provider"):
+        await gateway.complete([], task="grading", settings=settings)
 
 
-def test_a_dedicated_grading_model_never_falls_back_to_the_shared_chain():
-    # A local grading model is chosen to keep student text on the machine (KVKK); a cloud
-    # fallback in LLM_FALLBACK_MODELS must not receive it when the local model fails.
-    chain = ["gemini/gemini-3.5-flash-lite", "ollama_chat/gemma3:4b"]
-    local = Settings(_env_file=None, llm_grading_model="ollama_chat/qwen2.5:7b",
-                     llm_fallback_models=chain, llm_api_key="k")
-    assert [m for m, _ in gateway._attempts("grading", local)] == ["ollama_chat/qwen2.5:7b"]
-    # Without a dedicated model, grading follows the tutor chain; the tutor is unchanged.
-    shared = Settings(_env_file=None, llm_tutor_model="gemini/gemini-3.5-flash",
-                      llm_fallback_models=chain, llm_api_key="k")
-    assert [m for m, _ in gateway._attempts("grading", shared)] == ["gemini/gemini-3.5-flash", *chain]
-    assert [m for m, _ in gateway._attempts("tutor", local)] == [local.llm_tutor_model, *chain]
+@pytest.mark.anyio
+async def test_local_grading_failure_never_uses_tutor_endpoint_key_or_fallback(monkeypatch):
+    calls = []
+
+    async def unavailable(**kwargs):
+        calls.append(kwargs)
+        raise httpx.ConnectError("local provider offline")
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", unavailable)
+    settings = Settings(
+        _env_file=None, llm_grading_provider="ollama_chat", llm_grading_model="ollama_chat/qwen2.5:7b",
+        llm_fallback_models=["gemini/gemini-3.5-flash-lite"], llm_api_key="test-only",
+        llm_api_base="https://tutor.invalid",
+    )
+    with pytest.raises(LLMError):
+        await gateway.complete([], task="grading", settings=settings)
+    assert len(calls) == 1
+    assert calls[0]["model"] == "ollama_chat/qwen2.5:7b"
+    assert calls[0]["api_base"] == "http://127.0.0.1:11434"
+    assert calls[0]["max_retries"] == 0
+    assert "api_key" not in calls[0]
+    assert [m for m, _ in gateway._attempts("tutor", settings)] == [
+        settings.llm_tutor_model, *settings.llm_fallback_models,
+    ]
 
 
 def test_suggestions_are_off_by_default_and_the_prompt_fences_the_student_text():
@@ -110,7 +146,11 @@ def ai_on(monkeypatch):
         return Completion(text=reply, model="fake/model", prompt_version="v1", tokens_in=1, tokens_out=1, latency_ms=1)
 
     monkeypatch.setattr(ai.gateway, "complete", fake_complete)
-    settings = get_settings().model_copy(update={"assignment_ai_suggestions": True})
+    settings = get_settings().model_copy(update={
+        "assignment_ai_suggestions": True,
+        "llm_grading_provider": "ollama_chat",
+        "llm_grading_model": "ollama_chat/test-local",
+    })
     app.dependency_overrides[get_settings] = lambda: settings
     yield calls, replies
     app.dependency_overrides.pop(get_settings, None)
@@ -128,7 +168,11 @@ def _suggest(client, submission_id):
     return client.post(f"/api/v1/assignment-submissions/{submission_id}/ai-grade-suggestion")
 
 
-def test_off_by_default_and_hidden_from_strangers(scenario):  # noqa: F811
+def test_off_by_default_and_hidden_from_strangers(scenario, monkeypatch):  # noqa: F811
+    async def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("Disabled AI must not dispatch")
+
+    monkeypatch.setattr(gateway, "complete", unexpected_dispatch)
     s = scenario
     assignment_id = _published(s)
     with s.api_as("student") as student:
@@ -145,6 +189,28 @@ def test_off_by_default_and_hidden_from_strangers(scenario):  # noqa: F811
         assert roster["ai_suggestions_enabled"] is False
         off = _suggest(teacher, submission_id)
         assert off.status_code == 503 and off.json()["code"] == "ai_suggestions_disabled"
+        assert teacher.put(f"/api/v1/assignment-submissions/{submission_id}/grade", json=_grade()).status_code == 200
+        assert teacher.post(f"/api/v1/assignment-submissions/{submission_id}/grade/approve").status_code == 200
+
+
+def test_enabled_without_explicit_provider_or_model_is_unavailable(scenario, ai_on, monkeypatch):
+    s = scenario
+    calls, _ = ai_on
+    assignment_id = _published(s)
+    with s.api_as("student") as student:
+        assert _submit(student, assignment_id, "Cevap").status_code == 201
+    submission_id = _submission_id(s, assignment_id)
+    configured = app.dependency_overrides[get_settings]()
+    for missing in ("llm_grading_provider", "llm_grading_model"):
+        settings = configured.model_copy(update={missing: None})
+        with monkeypatch.context() as patch:
+            patch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+            with s.api_as("teacher") as teacher:
+                unavailable = _suggest(teacher, submission_id)
+                assert unavailable.status_code == 503
+                assert unavailable.json()["code"] == "provider_unavailable"
+    assert calls == []
+
 
 
 def test_a_suggestion_never_becomes_the_grade_and_never_reaches_the_student(scenario, ai_on):  # noqa: F811
@@ -154,6 +220,13 @@ def test_a_suggestion_never_becomes_the_grade_and_never_reaches_the_student(scen
     with s.api_as("student") as student:
         assert _submit(student, assignment_id, "Parametreli sorgular değeri ayrı bağlar.").status_code == 201
     submission_id = _submission_id(s, assignment_id)
+    with TestClient(app) as anonymous:
+        assert _suggest(anonymous, submission_id).status_code == 401
+    with s.api_as("other_teacher") as other:
+        assert _suggest(other, submission_id).status_code == 404
+    with s.api_as("student") as student:
+        assert _suggest(student, submission_id).status_code == 403
+    assert calls == []
 
     with s.api_as("teacher") as teacher:
         made = _suggest(teacher, submission_id)
@@ -183,6 +256,18 @@ def test_a_suggestion_never_becomes_the_grade_and_never_reaches_the_student(scen
     with s.api_as("teacher") as teacher:
         stale = teacher.get(f"/api/v1/assignment-submissions/{submission_id}/ai-grade-suggestion").json()
         assert stale["stale"] is True  # the student changed the text afterwards
+        grade_path = f"/api/v1/assignment-submissions/{submission_id}/grade"
+        original = teacher.put(grade_path, json=_grade()).json()["submission"]
+        assert original["status"] == "pending_approval"
+        assert _suggest(teacher, submission_id).status_code == 201
+        roster = teacher.get(
+            f"/api/v1/courses/{s.course_ids['owned']}/assignments/{assignment_id}/submissions"
+        ).json()
+        assert next(i for i in roster["items"] if i["submission"])["submission"] == original
+        approved = teacher.post(f"{grade_path}/approve").json()["submission"]
+        assert approved["status"] == "approved"
+        assert _suggest(teacher, submission_id).status_code == 409
+
 
 
 def test_an_injected_full_marks_answer_is_refused_and_recorded_as_failed(scenario, ai_on):  # noqa: F811
@@ -226,8 +311,8 @@ def test_no_suggestion_after_approval_and_a_per_teacher_limit(scenario, ai_on): 
     with s.api_as("student") as student:
         assert _submit(student, assignment_id, "Cevap").status_code == 201
     submission_id = _submission_id(s, assignment_id)
-    settings = get_settings().model_copy(
-        update={"assignment_ai_suggestions": True, "assignment_ai_requests_per_minute": 1}
+    settings = app.dependency_overrides[get_settings]().model_copy(
+        update={"assignment_ai_requests_per_minute": 1}
     )
     app.dependency_overrides[get_settings] = lambda: settings
     with s.api_as("teacher") as teacher:

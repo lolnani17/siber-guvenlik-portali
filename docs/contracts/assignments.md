@@ -22,7 +22,7 @@
 | `GET /assignments/{assignment_id}/submissions/me` | Enrolled student | Own submission and released grade only; `200` |
 | `GET /courses/{course_id}/assignments/{assignment_id}/submissions` | Owning teacher/admin | Course roster submissions; `200` |
 | `PUT /assignment-submissions/{submission_id}/grade` | Owning teacher/admin | Save a provisional rubric grade; `200` |
-| `POST /assignment-submissions/{submission_id}/grade/approve` | Owning teacher/admin | Approve/release final grade; `200` |
+| `POST /assignment-submissions/{submission_id}/grade/approve` | Owning teacher only | Approve/release final grade; `200` |
 | `POST /assignment-submissions/{submission_id}/ai-grade-suggestion` | Owning teacher/admin, if later approved | Optional non-final suggestion; disabled until A/B approval |
 
 Assignment create request:
@@ -98,11 +98,12 @@ Optional AI grading is a suggestion only: it must be stored and returned distinc
 ## 3a. AI suggestion implementation (Developer A, 2026-12-07) — still PROPOSED, needs A/B approval
 
 Implemented in `backend/app/assignments/ai.py` (migration `0008_assignment_ai`), **off by default**
-(`ASSIGNMENT_AI_SUGGESTIONS=false`). It sends the student's text to the configured LLM model
-(`LLM_GRADING_MODEL`, else `LLM_TUTOR_MODEL`), so a cloud model needs the institution's KVKK
-approval before it is turned on; a local model keeps the text on the machine. A set
-`LLM_GRADING_MODEL` is used alone: `LLM_FALLBACK_MODELS` is not tried, so a local grading model
-never falls back to a cloud provider. Without it, grading follows the tutor model and its fallbacks.
+(`ASSIGNMENT_AI_SUGGESTIONS=false`). Enabling it requires the deployment operator to approve
+a locally installed model and explicitly set `LLM_GRADING_PROVIDER=ollama_chat` and
+`LLM_GRADING_MODEL=ollama_chat/<local-model>`. Run Ollama at `127.0.0.1:11434` with cloud
+features disabled (`OLLAMA_NO_CLOUD=1`). Missing or unsupported settings return
+`503 provider_unavailable` before dispatch. Grading uses only that local destination and
+model. Tutor credentials, base URL, model and fallback chain are independent of grading.
 
 - `POST /assignment-submissions/{submission_id}/ai-grade-suggestion` (owning teacher/admin, no
   body) → `201` suggestion. `GET` on the same path → the latest one, `404` if none.

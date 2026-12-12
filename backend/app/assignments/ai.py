@@ -165,6 +165,13 @@ async def request_suggestion(
         raise AiSuggestionError("AI suggestions are turned off.", status=503, code="ai_suggestions_disabled")
     if submission.status == "approved":
         raise AssignmentConflict("The grade is approved; a suggestion can no longer help.", code="grade_finalized")
+    try:
+        gateway.grading_model(settings)
+    except LLMError as exc:
+        raise AiSuggestionError(
+            "No approved grading provider and model are configured.",
+            status=503, code="provider_unavailable",
+        ) from exc
     wait = _limiter.retry_after(identity.sub, settings.assignment_ai_requests_per_minute)
     if wait is not None:
         raise AiSuggestionError("Too many suggestion requests.", status=429, code="rate_limited", retry_after=wait)

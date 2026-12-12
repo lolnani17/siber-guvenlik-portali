@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
     # silently switch provider, embedding space or refusal threshold.
     llm_tutor_model: str = "gemini/gemini-3.5-flash"
-    # Rubric suggestions for teachers (task "grading"); empty uses llm_tutor_model.
+    # Dedicated, explicitly approved local provider and model for rubric suggestions.
+    llm_grading_provider: str | None = None
     llm_grading_model: str | None = None
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
@@ -72,7 +73,10 @@ class Settings(BaseSettings):
 
     # Voice (digital twin stage 3a). "none" disables an endpoint; models stay local.
     voice_stt_provider: str = "none"  # none | faster-whisper
-    voice_tts_provider: str = "none"  # none | piper
+    voice_tts_provider: str = "none"  # none | piper | clone
+    # Cloned voice (app/voice/clone.py): an engine name and the professor's consent record.
+    voice_clone_engine: str | None = None
+    voice_clone_consent_file: str | None = None
     voice_whisper_model: str = "small"
     voice_piper_model: str = "models/piper/tr_TR-dfki-medium.onnx"
     voice_espeak_data_dir: str | None = None  # see app/voice/local.py PiperTTS

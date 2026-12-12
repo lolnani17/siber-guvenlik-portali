@@ -522,6 +522,14 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Değiştirilen B kapsamı: `scripts/demo.sh`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `.gitignore`, `docs/decisions.md`, bu kayıtla `handover.md`.
 - Doğrulama: demo/preflight/seeder odaklı testler `33 passed, 1 skipped` (tek skip izole `COURSE_TEST_DATABASE_URL` isteyen seeder entegrasyon testi). Tam backend `164 passed, 97 skipped, 3 failed`; DB gerektiren testler izole DB sağlanmadığı için atlandı. Üç mevcut `demo_env` testi Windows PATH/Unix yol/symlink ortam varsayımları nedeniyle başarısız; bu dosyalar bu değişiklikte düzenlenmedi. `bash -n scripts/demo.sh`, `compileall` ve `git diff --check` başarılı. Geliştirme DB'si, Keycloak ve Docker volume'ları kullanılmadı; `demo.sh`, migration ve seeder çalıştırılmadı.
 - Bekleyen: Linux CI'da yeni branch doğrulanmalı. Bu branch yalnız PR #32 tabanına PR olarak açılmalı; `main`'e doğrudan merge edilmemeli.
+### Handoff — 2026-11-08 / Developer A — Ses klonuna hazırlık (motor seçilmedi)
+- Branch: `feature/voice-clone-ready`, `feature/voice-backend` (#31) üzerine; #31'e bağlı.
+- Eklenen: `backend/app/voice/consent.py` (yazılı rıza kaydı, her cevapta yeniden okunur), `backend/app/voice/clone.py` (`VoiceCloneEngine` arayüzü, `ClonedVoiceTTS`, motor kaydı boş), `backend/scripts/voice_dataset.py` (kayıt kalite kontrolü + eğitim seti), `docs/voice-clone.md` (kayıtlar gelince adım adım), testler.
+- Değişen: `backend/app/core/config.py` (`voice_clone_engine`, `voice_clone_consent_file`), `backend/app/main.py` (`clone` sağlayıcısı; rıza ya da motor yoksa ses hiç açılmaz), `.env.example`, `.gitignore` (`voice-data/`), `docs/decisions.md` (K22).
+- API ve sözleşme değişmedi; `voice_label` artık klon seste rıza kaydındaki adı taşır.
+- Doğrulama: tam backend paketi `272 passed`; kayıt aracı gerçek Piper sesi ve gerçek Whisper ile denendi (2 klip, metin + WAV). Hoca'nın kaydıyla denenmedi; eşikler ilk kayıtlarda ayarlanabilir.
+- Bekleyen (insan kararı): yazılı rıza, kayıtlar, motor seçimi (ücret/lisans/KVKK).
+- 2026-12-06 ek: güncel `main` (`2197848`; #34 geri bildirim, #44/#45 quiz dahil) birleştirildi. Çakışmalar yalnız `docs/decisions.md` (K21 geri bildirim + K22 ses klonu birlikte) ve `handover.md` (iki taraf korundu). Kod çakışması yok, davranış değişmedi. İzole PostgreSQL'de tam backend `332 passed, 0 skipped`; `0005` ↔ head downgrade → upgrade ve `alembic check` temiz, tek head (`d541d1a75f90`). Frontend `main` ile birebir aynı.
 
 ### Handoff — 2026-11-08 / Developer A — Gemini anahtarı bağlantı kontrolü, `demo_env` Windows uyumu
 - Branch: `feature/llm-key-check`, güncel `main` tabanlı.
@@ -699,6 +707,18 @@ Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
 **Sınırlamalar ve güvenlik:** Çok büyük veri hacimlerinde sınıf aggregation sorguları SQL tarafında optimize edilebilir. Empty-data browser E2E, birden çok sayfalı pagination browser E2E ve cross-course unauthorized browser E2E ayrıca doğrulanmalıdır. Gerçek öğretmen materyalleri için izin ve ayrı veri/erişim doğrulaması gerekir. Korunan WSL demo, geliştirme DB/Keycloak ve mevcut Docker volume'ları değiştirilmemelidir; izole E2E DB/volume'ları da silinmemelidir. Secret'lar, yerel modeller ve DB dump'ları Git'e eklenmez.
 
 **Bu handover PR'sinin kapsamı:** Yalnızca `handover.md`; uygulama/API, migration, test, servis, veritabanı veya sözleşme durumu değişikliği yoktur. Bu kayıt için yeni test çalıştırılmadı; doğrulama PR merge durumları, güncel main ve daha önce yürütülen izole browser/API E2E gözlemlerine dayanır.
+
+### Handoff — 2026-12-12 / Developer B — #52 nihai not onayı
+
+- `POST /api/v1/assignment-submissions/{id}/grade/approve` yalnızca ders sahibi öğretmene açık. Yalnız admin rolü 403 alır. Başka dersin admin ve öğretmen rolüne sahip kullanıcısı 404 alır.
+- Değişen dosyalar: `backend/app/assignments/service.py`, `backend/tests/test_assignments.py`, `docs/contracts/assignments.md` ve bu kayıt. Yeni migration, bağımlılık veya API alanı yok. Sözleşme taslak statüsünde.
+- Backend: 213 geçti, 136 atlandı. Admin-only regresyonu geçti. Sahiplik ve not görünürlüğü için PostgreSQL entegrasyon senaryosu izole DB bekliyor. Alembic tek head `0007_assignments`. PR CI bu yerel düzeltmeyi henüz içermiyor.
+
+### Handoff — 2026-12-13 / Developer B — #53 sağlayıcı sınırı ve main entegrasyonu
+
+- #38 ve #52 içeren `main` (`e38c8af`) normal merge ile alındı. Karar kaydında K22, K24 ve K25 korundu. #52'nin ders sahibi öğretmen onayı ve `0007_assignments` revizyonu değişmedi.
+- Değişen B kapsamı: `.env.example`, `backend/app/core/config.py`, `backend/app/llm/gateway.py`, `backend/app/assignments/ai.py`, `backend/tests/test_assignment_ai.py`, ödev sözleşmesi, karar kaydı ve bu handover girdisi. Yeni API ucu, bağımlılık veya migration eklenmedi. Grading kapalı varsayılanlıdır; açıldığında operatörce onaylanan yerel Ollama modeli ve açık sağlayıcı ayarı gerekir. Eksik ayar 503 döner. Tutor modeli, anahtarı ve yedekleri kullanılmaz.
+- İzole PostgreSQL/pgvector: 389 geçti, 2 atlandı (NumPy ve Windows symlink izni). `0007 → 0008 → 0007 → 0008`, tek head ve `alembic check` başarılı. Frontend: 178 test, lint ve build başarılı. Gerçek sağlayıcıya öğrenci metni gönderilmedi. Son PR CI ve dağıtımda onaylı yerel model seçimi bekliyor.
 
 ## NEXT OWNER — DEVELOPER A
 

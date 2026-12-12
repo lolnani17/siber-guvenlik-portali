@@ -6,6 +6,7 @@ Switching provider or moving to a local model is a configuration change only.
 
 import asyncio
 import math
+import re
 import socket
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -78,11 +79,25 @@ def _secret(value) -> str | None:
     return value.get_secret_value() if value is not None else None
 
 
+def grading_model(settings: Settings) -> str:
+    provider = settings.llm_grading_provider
+    model = settings.llm_grading_model or ""
+    # The deployment operator opts into the local provider and an installed local model.
+    if (
+        provider != "ollama_chat"
+        or not re.fullmatch(r"ollama_chat/[a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_.-]+)?", model)
+        or model.lower().endswith("-cloud")
+        or model.lower().endswith(":cloud")
+    ):
+        raise LLMError("No approved local grading provider and model are configured.")
+    return model
+
+
 def _model_for(task: str, settings: Settings) -> str:
     if task == "tutor":
         return settings.llm_tutor_model
     if task == "grading":
-        return settings.llm_grading_model or settings.llm_tutor_model
+        return grading_model(settings)
     raise LLMError(f"No model configured for task '{task}'.")
 
 
@@ -98,9 +113,17 @@ def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
         # The OpenAI SDK otherwise resends on a dropped connection or timeout, unseen by us.
         "max_retries": 0,
     }
-    # A dedicated grading model is a deliberate choice of where student text may go (e.g. a
-    # local model for KVKK); falling back to the shared, possibly cloud, chain would undo it.
-    fallbacks = [] if task == "grading" and settings.llm_grading_model else settings.llm_fallback_models
+    if task == "grading":
+        return [(
+            _model_for(task, settings),
+            {
+                **shared,
+                "api_base": "http://127.0.0.1:11434",
+                "num_ctx": settings.llm_context_tokens,
+                "timeout": max(settings.llm_timeout_seconds, 180.0),
+            },
+        )]
+    fallbacks = settings.llm_fallback_models
     attempts = []
     for position, model in enumerate([_model_for(task, settings), *fallbacks]):
         options = dict(shared)
