@@ -41,9 +41,9 @@ async function call(token: string, path: string, init: RequestInit = {}): Promis
 }
 
 /** The avatar is optional: a failure hides the button, but an expired session is reported. */
-export async function twinConfig(token: string): Promise<TwinConfig> {
+export async function twinConfig(token: string, courseId?: string): Promise<TwinConfig> {
   try {
-    return (await (await call(token, "/config")).json()) as TwinConfig;
+    return (await (await call(token, courseId ? `/config?course_id=${encodeURIComponent(courseId)}` : "/config")).json()) as TwinConfig;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) throw error;
     return OFF;

@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from app.voice.consent import TUTOR_ANSWERS, require_consent
+from app.voice.consent import ConsentMissing, TUTOR_ANSWERS, require_consent
 from app.voice.ports import SpeechAudio, VoiceUnavailable
 
 
@@ -49,11 +49,17 @@ class ClonedVoiceTTS:
         self._today = today
         # Fails closed at start-up: without valid consent the voice is not offered at all.
         consent = require_consent(consent_file, TUTOR_ANSWERS, today())
+        self.media_identity = consent.media_identity
         self.voice_label = voice_label(consent.speaker)
+
+    def check_current_consent(self) -> None:
+        consent = require_consent(self._consent_file, TUTOR_ANSWERS, self._today())
+        if consent.media_identity != self.media_identity:
+            raise ConsentMissing("The approved voice identity changed; reload authorized assets.")
 
     async def synthesize(self, text: str) -> SpeechAudio:
         # Checked on every answer, so a withdrawal written to the record stops it at once.
-        require_consent(self._consent_file, TUTOR_ANSWERS, self._today())
+        self.check_current_consent()
         return await self._engine.synthesize(text)
 
 
@@ -66,4 +72,6 @@ def build_cloned_voice(
         raise VoiceUnavailable(
             f"No voice clone engine {engine_name!r} is available; choose and register one."
         )
-    return ClonedVoiceTTS(ENGINES[engine_name](options), Path(consent_file))
+    path = Path(consent_file)
+    require_consent(path, TUTOR_ANSWERS)
+    return ClonedVoiceTTS(ENGINES[engine_name](options), path)

@@ -1,3 +1,5 @@
+from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
@@ -21,6 +23,8 @@ from app.quizzes.schemas import (
     QuizList,
     QuizListItem,
     QuizMode,
+    PracticeAttemptList,
+    PracticeAttemptListItem,
     QuestionCreate,
     QuizStatus,
     QuizStudentRead,
@@ -30,6 +34,97 @@ from app.quizzes.schemas import (
     TeacherAttemptRead,
 )
 from app.users.service import get_or_create_user
+
+
+@dataclass(frozen=True)
+class ProgressQuestionActivity:
+    topic: str | None
+    difficulty: str | None
+    is_correct: bool
+
+
+@dataclass
+class ProgressAttemptActivity:
+    attempt_id: UUID
+    quiz_id: UUID
+    quiz_title: str
+    mode: str
+    started_at: datetime
+    submitted_at: datetime
+    score_points: int | None
+    max_points: int | None
+    score_percent: Decimal | None
+    questions: list[ProgressQuestionActivity] = field(default_factory=list)
+
+
+async def get_student_progress_activities(
+    session: AsyncSession, *, course_id: UUID, user_id: UUID
+) -> list[ProgressAttemptActivity]:
+    """Return this student's submitted quiz activity without answer-key material."""
+    activities = await get_course_progress_activities(
+        session, course_id=course_id, user_ids=[user_id]
+    )
+    return activities.get(user_id, [])
+
+
+async def get_course_progress_activities(
+    session: AsyncSession, *, course_id: UUID, user_ids: Sequence[UUID]
+) -> dict[UUID, list[ProgressAttemptActivity]]:
+    """Read submitted activity for the specified enrolled-course roster only."""
+    if not user_ids:
+        return {}
+    is_correct = QuizAttemptAnswer.selected_option_key == QuizQuestion.correct_option_key
+    statement = (
+        select(
+            QuizAttempt.user_id,
+            QuizAttempt,
+            Quiz,
+            QuizQuestion.topic,
+            QuizQuestion.difficulty,
+            is_correct.label("is_correct"),
+        )
+        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        .outerjoin(QuizAttemptAnswer, QuizAttemptAnswer.attempt_id == QuizAttempt.id)
+        .outerjoin(QuizQuestion, QuizQuestion.id == QuizAttemptAnswer.question_id)
+        .where(
+            Quiz.course_id == course_id,
+            QuizAttempt.user_id.in_(user_ids),
+            QuizAttempt.status == "submitted",
+            QuizAttempt.submitted_at.is_not(None),
+            QuizAttempt.mode == Quiz.mode,
+            Quiz.mode.in_(("teacher", "practice")),
+        )
+        .order_by(QuizAttempt.submitted_at, QuizAttempt.id, QuizQuestion.position)
+    )
+    result = await session.execute(statement)
+    activities: dict[UUID, dict[UUID, ProgressAttemptActivity]] = {
+        user_id: {} for user_id in user_ids
+    }
+    for user_id, attempt, quiz, topic, difficulty, answer_correct in result:
+        student_activities = activities[user_id]
+        activity = student_activities.get(attempt.id)
+        if activity is None:
+            activity = ProgressAttemptActivity(
+                attempt_id=attempt.id,
+                quiz_id=quiz.id,
+                quiz_title=quiz.title,
+                mode=quiz.mode,
+                started_at=attempt.started_at,
+                submitted_at=attempt.submitted_at,
+                score_points=attempt.score_points,
+                max_points=attempt.max_points,
+                score_percent=attempt.score_percent,
+            )
+            student_activities[attempt.id] = activity
+        if answer_correct is not None:
+            activity.questions.append(
+                ProgressQuestionActivity(
+                    topic=topic or quiz.topic,
+                    difficulty=difficulty or quiz.difficulty,
+                    is_correct=bool(answer_correct),
+                )
+            )
+    return {user_id: list(items.values()) for user_id, items in activities.items()}
 
 
 class QuizNotFound(Exception):
@@ -611,6 +706,59 @@ async def list_teacher_attempts(
         .offset(offset)
     )
     return list(result.scalars().all()), int(total or 0)
+
+
+async def list_student_practice_attempts(
+    session: AsyncSession,
+    *,
+    course_id: UUID,
+    quiz_id: UUID,
+    identity: CurrentUser,
+    limit: int,
+    offset: int,
+) -> PracticeAttemptList:
+    if "student" not in identity.roles:
+        raise QuizForbidden
+    user_id = await _identity_user_id(session, identity)
+    quiz = await get_quiz(session, quiz_id=quiz_id, identity=identity, user_id=user_id)
+    if quiz.course_id != course_id or quiz.mode != QuizMode.PRACTICE.value:
+        raise QuizNotFound
+
+    filters = (
+        QuizAttempt.quiz_id == quiz_id,
+        QuizAttempt.user_id == user_id,
+        QuizAttempt.mode == QuizMode.PRACTICE.value,
+    )
+    total = await session.scalar(select(func.count()).select_from(QuizAttempt).where(*filters))
+    result = await session.execute(
+        select(QuizAttempt)
+        .where(*filters)
+        .order_by(
+            QuizAttempt.submitted_at.desc().nulls_last(),
+            QuizAttempt.started_at.desc(),
+            QuizAttempt.id.desc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    return PracticeAttemptList(
+        items=[
+            PracticeAttemptListItem(
+                id=attempt.id,
+                quiz_id=attempt.quiz_id,
+                status=attempt.status,
+                started_at=attempt.started_at,
+                submitted_at=attempt.submitted_at,
+                score_points=attempt.score_points,
+                max_points=attempt.max_points,
+                score_percent=attempt.score_percent,
+            )
+            for attempt in result.scalars().all()
+        ],
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+    )
 
 
 async def can_manage_quiz(

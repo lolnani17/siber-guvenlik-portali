@@ -28,6 +28,8 @@ kapsadığı durumda yapılır:
 ```json
 {
   "speaker": "Şeref Hoca",
+  "course_id": "<izinli-ders-uuid>",
+  "teacher_user_id": "<ogretmen-portal-profil-uuid>",
   "signed_on": "2026-11-20",
   "document_ref": "İmzalı rıza formu, arşiv no 12",
   "scopes": ["tutor_answers", "twin_video"],
@@ -35,6 +37,13 @@ kapsadığı durumda yapılır:
   "withdrawn_on": null
 }
 ```
+
+`course_id` ve `teacher_user_id`, imzalı iznin kapsadığı dersi ve o dersin sahibi
+öğretmenin **portal profil UUID'sini** belirtir. Her iki alan zorunludur. Öğrencinin
+aktif kaydı ile veritabanındaki güncel ders sahibi her istekte denetlenir.
+Klon ses ve avatar birlikte kullanıldığında ders, öğretmen ve konuşmacı bilgileri
+eşleşmelidir. Farklı medya veya ders için izin kaydıyla birlikte yetkili varlıkları
+yapılandırıp sağlayıcıyı yeniden başlatın. Geri çekme için yeniden başlatma gerekmez.
 
 - **Geri çekme:** `withdrawn_on` alanına tarih yazmak yeterli. Bir sonraki videodan itibaren
   avatar üretilmez, yeniden başlatma gerekmez.
@@ -179,7 +188,7 @@ modelleri ve portreyi bir kez yükler, videoları sırayla üretir.
 Uçların ikisi de `student` rolü ister. Hata kontrollerinin sırası ses uçlarındakiyle aynıdır:
 401 → 403 → 429 → 503 → 404.
 
-- `GET /api/v1/twin/config` → `{"video_output": bool, "video_label": str|null, "voice_label": str|null}`.
+- `GET /api/v1/twin/config?course_id=<uuid>` → `{"video_output": bool, "video_label": str|null, "voice_label": str|null}`.
   Arayüz iki etiketi de videonun yanında gösterir.
 - `GET /api/v1/twin/messages/{message_id}/video` → `video/mp4`. Video cevabın sesini içerir.
   Yalnız çağıranın kendi tamamlanmış cevabı için çalışır; başkasının cevabı, soru mesajı ya da

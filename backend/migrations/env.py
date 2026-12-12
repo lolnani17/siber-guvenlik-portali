@@ -15,6 +15,7 @@ from app.courses import models as _course_models  # noqa: F401
 from app.tutor_api import models as _tutor_models  # noqa: F401
 from app.content import models as _content_models  # noqa: F401
 from app.quizzes import models as _quiz_models  # noqa: F401
+from app.assignments import models as _assignment_models  # noqa: F401
 
 config = context.config
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")

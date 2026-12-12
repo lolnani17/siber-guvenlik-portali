@@ -235,9 +235,15 @@ export function TutorChat({
   );
 
   useEffect(() => {
-    voiceConfig(token()).then(setVoice).catch(handleAuthError);
-    twinConfig(token()).then(setTwin).catch(handleAuthError);
-  }, [token, handleAuthError]);
+    let active = true;
+    voiceConfig(token(), courseId).then((config) => {
+      if (active) setVoice(config);
+    }).catch(handleAuthError);
+    twinConfig(token(), courseId).then((config) => {
+      if (active) setTwin(config);
+    }).catch(handleAuthError);
+    return () => { active = false; };
+  }, [courseId, token, handleAuthError]);
 
   useEffect(() => {
     listConversations(token(), courseId)

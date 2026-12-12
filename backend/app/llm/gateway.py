@@ -5,10 +5,13 @@ Switching provider or moving to a local model is a configuration change only.
 """
 
 import asyncio
+import math
+import re
 import socket
 import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import lru_cache
 from importlib import resources
 
@@ -63,6 +66,7 @@ class Completion:
     tokens_in: int | None
     tokens_out: int | None
     latency_ms: int
+    finish_reason: str | None = None
 
 
 @lru_cache
@@ -75,9 +79,25 @@ def _secret(value) -> str | None:
     return value.get_secret_value() if value is not None else None
 
 
+def grading_model(settings: Settings) -> str:
+    provider = settings.llm_grading_provider
+    model = settings.llm_grading_model or ""
+    # The deployment operator opts into the local provider and an installed local model.
+    if (
+        provider != "ollama_chat"
+        or not re.fullmatch(r"ollama_chat/[a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_.-]+)?", model)
+        or model.lower().endswith("-cloud")
+        or model.lower().endswith(":cloud")
+    ):
+        raise LLMError("No approved local grading provider and model are configured.")
+    return model
+
+
 def _model_for(task: str, settings: Settings) -> str:
     if task == "tutor":
         return settings.llm_tutor_model
+    if task == "grading":
+        return grading_model(settings)
     raise LLMError(f"No model configured for task '{task}'.")
 
 
@@ -93,8 +113,19 @@ def _attempts(task: str, settings: Settings) -> list[tuple[str, dict]]:
         # The OpenAI SDK otherwise resends on a dropped connection or timeout, unseen by us.
         "max_retries": 0,
     }
+    if task == "grading":
+        return [(
+            _model_for(task, settings),
+            {
+                **shared,
+                "api_base": "http://127.0.0.1:11434",
+                "num_ctx": settings.llm_context_tokens,
+                "timeout": max(settings.llm_timeout_seconds, 180.0),
+            },
+        )]
+    fallbacks = settings.llm_fallback_models
     attempts = []
-    for position, model in enumerate([_model_for(task, settings), *settings.llm_fallback_models]):
+    for position, model in enumerate([_model_for(task, settings), *fallbacks]):
         options = dict(shared)
         if model.startswith("ollama"):
             options["num_ctx"] = settings.llm_context_tokens
@@ -173,8 +204,14 @@ async def complete(
     *,
     prompt_version: str | None = None,
     settings: Settings | None = None,
+    response_format: dict | None = None,
+    request_timeout_seconds: float | None = None,
 ) -> Completion:
     settings = settings or get_settings()
+    if request_timeout_seconds is not None and (
+        not math.isfinite(request_timeout_seconds) or request_timeout_seconds <= 0
+    ):
+        raise ValueError("request_timeout_seconds must be a finite positive value.")
     started = time.perf_counter()
     deadline = time.monotonic() + settings.llm_total_timeout_seconds
     failure = LLMError("No LLM model is configured.")
@@ -183,21 +220,84 @@ async def complete(
         if remaining is None:
             # Every earlier attempt failed for certain, and this one was never sent.
             raise failure
-        options["timeout"] = min(options["timeout"], remaining)
+        if request_timeout_seconds is not None:
+            options["timeout"] = min(request_timeout_seconds, remaining)
+        else:
+            options["timeout"] = min(options["timeout"], remaining)
+        if response_format is not None:
+            # Callers opt in per request; Tutor and other existing callers are unchanged.
+            options["response_format"] = response_format
+        attempt_started = time.perf_counter()
+        attempt_started_at = datetime.now(UTC).isoformat(timespec="milliseconds")
+        applied_timeout = options["timeout"]
+        provider = model.partition("/")[0]
+        logger.info(
+            "llm_call_started",
+            task=task,
+            provider=provider,
+            model=model,
+            call_started_at_utc=attempt_started_at,
+            applied_timeout_seconds=applied_timeout,
+            request_timeout_seconds=request_timeout_seconds,
+            structured_output=response_format is not None,
+        )
+        timeout_scope = asyncio.timeout(applied_timeout)
         try:
-            async with asyncio.timeout(options["timeout"]):
+            async with timeout_scope:
                 response = await litellm.acompletion(model=model, messages=messages, **options)
         except Exception as exc:  # provider errors vary; never log message content or keys
-            logger.warning("llm_call_failed", task=task, model=model, error=type(exc).__name__)
+            call_finished_at = datetime.now(UTC).isoformat(timespec="milliseconds")
+            timed_out = timeout_scope.expired() or isinstance(exc, (TimeoutError, litellm.Timeout))
+            timeout_layer = (
+                "gateway_asyncio" if timeout_scope.expired()
+                else "litellm_or_provider" if timed_out
+                else None
+            )
+            logger.warning(
+                "llm_call_failed",
+                task=task,
+                provider=provider,
+                model=model,
+                error_class=type(exc).__name__,
+                timeout_layer=timeout_layer,
+                applied_timeout_seconds=applied_timeout,
+                request_timeout_seconds=request_timeout_seconds,
+                model_response_received=False,
+                call_started_at_utc=attempt_started_at,
+                call_finished_at_utc=call_finished_at,
+                duration_ms=max(0, int((time.perf_counter() - attempt_started) * 1000)),
+            )
             failure = _classify(exc)
             if isinstance(failure, LLMOutcomeUnknown):
                 raise failure from exc  # a fallback would generate a second answer
             continue
-        text = (response.choices[0].message.content or "").strip()
+        content = response.choices[0].message.content
+        text = content.strip() if isinstance(content, str) else ""
         if text:
             break
         # Must not reach the student as "not in the course sources": nothing was checked.
         logger.warning("llm_empty_answer", task=task, model=model)
+        if response_format is not None:
+            # A provider response was received. Do not trigger a second generation/fallback;
+            # let the opted-in structured-output caller classify and persist it as terminal.
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            usage = getattr(response, "usage", None)
+            result = Completion(
+                text="",
+                model=model,
+                prompt_version=prompt_version,
+                tokens_in=getattr(usage, "prompt_tokens", None),
+                tokens_out=getattr(usage, "completion_tokens", None),
+                latency_ms=latency_ms,
+                finish_reason=getattr(response.choices[0], "finish_reason", None),
+            )
+            _log_call(
+                task, result, provider=provider, call_started_at_utc=attempt_started_at,
+                call_finished_at_utc=datetime.now(UTC).isoformat(timespec="milliseconds"),
+                attempt_latency_ms=max(0, int((time.perf_counter() - attempt_started) * 1000)),
+                applied_timeout_seconds=applied_timeout,
+            )
+            return result
         failure = LLMError("LLM returned an empty answer.")
     else:
         raise failure
@@ -211,8 +311,14 @@ async def complete(
         tokens_in=getattr(usage, "prompt_tokens", None),
         tokens_out=getattr(usage, "completion_tokens", None),
         latency_ms=latency_ms,
+        finish_reason=getattr(response.choices[0], "finish_reason", None),
     )
-    _log_call(task, result)
+    _log_call(
+        task, result, provider=provider, call_started_at_utc=attempt_started_at,
+        call_finished_at_utc=datetime.now(UTC).isoformat(timespec="milliseconds"),
+        attempt_latency_ms=max(0, int((time.perf_counter() - attempt_started) * 1000)),
+        applied_timeout_seconds=applied_timeout,
+    )
     return result
 
 
@@ -275,11 +381,26 @@ async def stream(
     raise failure
 
 
-def _log_call(task: str, result: Completion) -> None:
+def _log_call(
+    task: str,
+    result: Completion,
+    *,
+    provider: str | None = None,
+    call_started_at_utc: str | None = None,
+    call_finished_at_utc: str | None = None,
+    attempt_latency_ms: int | None = None,
+    applied_timeout_seconds: float | None = None,
+) -> None:
     logger.info(
         "llm_call",
         task=task,
+        provider=provider,
         model=result.model,
+        call_started_at_utc=call_started_at_utc,
+        call_finished_at_utc=call_finished_at_utc,
+        attempt_latency_ms=attempt_latency_ms,
+        applied_timeout_seconds=applied_timeout_seconds,
+        model_response_received=True,
         prompt_version=result.prompt_version,
         tokens_in=result.tokens_in,
         tokens_out=result.tokens_out,

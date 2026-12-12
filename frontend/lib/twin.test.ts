@@ -14,9 +14,9 @@ describe("twinConfig", () => {
     const config = { video_output: true, video_label: "Yapay zekâ videosu", voice_label: "Yapay ses" };
     const fetchMock = respond(200, config);
     vi.stubGlobal("fetch", fetchMock);
-    await expect(twinConfig("t")).resolves.toEqual(config);
+    await expect(twinConfig("t", "c/1")).resolves.toEqual(config);
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("/api/v1/twin/config");
+    expect(url).toBe("/api/v1/twin/config?course_id=c%2F1");
     expect(init).toMatchObject({ cache: "no-store", headers: { Authorization: "Bearer t" } });
   });
 

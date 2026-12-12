@@ -61,6 +61,21 @@ def test_cloud_model_without_a_key_is_skipped():
     assert [model for model, _ in gateway._attempts("tutor", settings)] == ["ollama_chat/gemma3:4b"]
 
 
+def test_quiz_timeout_configuration_must_fit_total_budget():
+    settings = Settings(
+        _env_file=None,
+        llm_total_timeout_seconds=140,
+        quiz_generation_timeout_seconds=90,
+    )
+    assert settings.quiz_generation_timeout_seconds == 90
+    with pytest.raises(ValueError, match="QUIZ_GENERATION_TIMEOUT_SECONDS"):
+        Settings(
+            _env_file=None,
+            llm_total_timeout_seconds=40,
+            quiz_generation_timeout_seconds=90,
+        )
+
+
 def test_cloud_model_gets_reasoning_effort_and_headroom_but_local_does_not():
     settings = Settings(
         _env_file=None,
@@ -87,6 +102,246 @@ def test_empty_reasoning_effort_disables_it():
     )
     [(_, cloud)] = gateway._attempts("tutor", settings)
     assert "reasoning_effort" not in cloud and cloud["max_tokens"] == 1200
+
+
+@pytest.mark.anyio
+async def test_complete_forwards_opt_in_response_format_and_finish_reason(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/gemini-3.5-flash",
+        llm_api_key="test-only",
+        llm_fallback_models=[],
+    )
+    response_format = {"type": "json_object", "response_schema": {"type": "object"}}
+    captured = {}
+
+    async def acompletion(model, messages, **options):
+        captured.update(options)
+        response = _response('{"questions": []}')
+        response.choices[0].finish_reason = "stop"
+        return response
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    result = await gateway.complete(
+        [{"role": "user", "content": "synthetic"}],
+        "tutor",
+        settings=settings,
+        response_format=response_format,
+    )
+
+    assert captured["response_format"] == response_format
+    assert result.text == '{"questions": []}'
+    assert result.finish_reason == "stop"
+
+
+@pytest.mark.anyio
+async def test_quiz_timeout_override_reaches_litellm_and_gateway_without_waiting(monkeypatch):
+    settings = _two_cloud_models(
+        llm_timeout_seconds=40,
+        llm_total_timeout_seconds=140,
+    )
+    captured = {}
+    real_timeout = asyncio.timeout
+    perf_values = iter([0.0, 0.0, 50.0, 50.0])
+
+    def recording_timeout(seconds):
+        captured["gateway_timeout"] = seconds
+        return real_timeout(seconds)
+
+    async def acompletion(model, messages, **options):
+        captured.update(
+            model=model,
+            litellm_timeout=options["timeout"],
+            max_retries=options["max_retries"],
+        )
+        return _response('{"questions": []}')
+
+    monkeypatch.setattr(gateway.asyncio, "timeout", recording_timeout)
+    monkeypatch.setattr(gateway.time, "perf_counter", lambda: next(perf_values))
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+
+    result = await gateway.complete(
+        [{"role": "user", "content": "synthetic test prompt"}],
+        "tutor",
+        settings=settings,
+        response_format={"type": "json_object"},
+        request_timeout_seconds=90,
+    )
+
+    assert result.text == '{"questions": []}'
+    assert result.latency_ms == 50_000  # simulated; no 50-second sleep
+    assert captured == {
+        "gateway_timeout": 90,
+        "model": "gemini/a",
+        "litellm_timeout": 90,
+        "max_retries": 0,
+    }
+
+
+@pytest.mark.anyio
+async def test_quiz_gateway_timeout_is_terminal_and_logs_safe_layer(monkeypatch):
+    settings = _two_cloud_models(
+        llm_timeout_seconds=40,
+        llm_total_timeout_seconds=140,
+    )
+    events = []
+    calls = []
+
+    class FakeLogger:
+        def info(self, event, **fields):
+            events.append((event, fields))
+
+        def warning(self, event, **fields):
+            events.append((event, fields))
+
+    class ExpiredTimeout:
+        def __init__(self, seconds):
+            self.seconds = seconds
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            if exc_type is None:
+                raise TimeoutError()
+            return False
+
+        def expired(self):
+            return True
+
+    async def acompletion(model, **options):
+        calls.append(model)
+        assert options["timeout"] == 90
+        return _response('{"questions": []}')
+
+    monkeypatch.setattr(gateway, "logger", FakeLogger())
+    monkeypatch.setattr(gateway.asyncio, "timeout", ExpiredTimeout)
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+
+    with pytest.raises(gateway.LLMTimeout):
+        await gateway.complete(
+            [{"role": "user", "content": "synthetic test prompt"}],
+            "tutor",
+            settings=settings,
+            response_format={"type": "json_object"},
+            request_timeout_seconds=90,
+        )
+
+    failure = next(fields for event, fields in events if event == "llm_call_failed")
+    assert calls == ["gemini/a"]  # no retry or fallback after timeout
+    assert failure["timeout_layer"] == "gateway_asyncio"
+    assert failure["applied_timeout_seconds"] == 90
+    assert failure["model_response_received"] is False
+    assert failure["error_class"] == "TimeoutError"
+    assert failure["duration_ms"] >= 0
+    assert "synthetic test prompt" not in repr(events)
+    for _, fields in events:
+        assert not {"prompt", "messages", "api_key", "token", "response", "content"} & fields.keys()
+
+
+@pytest.mark.anyio
+async def test_litellm_timeout_is_distinguished_from_gateway_deadline(monkeypatch):
+    settings = _two_cloud_models(llm_timeout_seconds=40, llm_total_timeout_seconds=140)
+    events = []
+    calls = []
+
+    class FakeLogger:
+        def info(self, event, **fields):
+            events.append((event, fields))
+
+        def warning(self, event, **fields):
+            events.append((event, fields))
+
+    async def acompletion(model, **options):
+        calls.append(model)
+        assert options["timeout"] == 90
+        raise litellm.Timeout(
+            "provider timeout detail must not be logged", model=model, llm_provider="gemini"
+        )
+
+    monkeypatch.setattr(gateway, "logger", FakeLogger())
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+
+    with pytest.raises(gateway.LLMTimeout):
+        await gateway.complete(
+            [{"role": "user", "content": "synthetic test prompt"}],
+            "tutor",
+            settings=settings,
+            request_timeout_seconds=90,
+        )
+
+    failure = next(fields for event, fields in events if event == "llm_call_failed")
+    assert calls == ["gemini/a"]
+    assert failure["timeout_layer"] == "litellm_or_provider"
+    assert failure["applied_timeout_seconds"] == 90
+    assert failure["model_response_received"] is False
+    assert failure["error_class"] == "Timeout"
+    assert "provider timeout detail" not in repr(events)
+
+
+@pytest.mark.anyio
+async def test_tutor_timeout_remains_unchanged_without_quiz_override(monkeypatch):
+    settings = _two_cloud_models(
+        llm_timeout_seconds=40,
+        llm_total_timeout_seconds=140,
+    )
+    captured = {}
+    real_timeout = asyncio.timeout
+
+    def recording_timeout(seconds):
+        captured["gateway_timeout"] = seconds
+        return real_timeout(seconds)
+
+    async def acompletion(model, messages, **options):
+        captured.update(
+            model=model,
+            litellm_timeout=options["timeout"],
+            max_retries=options["max_retries"],
+        )
+        return _response("tutor mock answer")
+
+    monkeypatch.setattr(gateway.asyncio, "timeout", recording_timeout)
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    result = await gateway.complete(
+        [{"role": "user", "content": "synthetic"}], "tutor", settings=settings
+    )
+
+    assert result.text == "tutor mock answer"
+    assert captured == {
+        "gateway_timeout": 40,
+        "model": "gemini/a",
+        "litellm_timeout": 40,
+        "max_retries": 0,
+    }
+
+
+@pytest.mark.anyio
+async def test_empty_structured_response_is_returned_without_fallback(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/gemini-3.5-flash",
+        llm_api_key="test-only",
+        llm_fallback_models=["gemini/gemini-3.5-flash-lite"],
+    )
+    calls = []
+
+    async def acompletion(model, messages, **options):
+        calls.append(model)
+        response = _response("")
+        response.choices[0].finish_reason = "stop"
+        return response
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    result = await gateway.complete(
+        [{"role": "user", "content": "synthetic"}],
+        "tutor",
+        settings=settings,
+        response_format={"type": "json_object"},
+    )
+
+    assert result.text == ""
+    assert result.finish_reason == "stop"
+    assert calls == ["gemini/gemini-3.5-flash"]
 
 
 def _rate_limit(headers=None):

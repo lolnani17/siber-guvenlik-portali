@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
   generatePracticeQuiz,
+  getQuizAttempt,
   practiceQuiz,
+  practiceQuizAttempts,
   practiceQuizzes,
   saveQuizAnswers,
   startQuizAttempt,
@@ -60,21 +62,25 @@ describe("M1.5 quiz API client", () => {
     vi.stubGlobal("fetch", fetchMock);
     await practiceQuizzes("token", "course-1");
     await practiceQuiz("token", "course-1", "quiz/1");
+    await practiceQuizAttempts("token", "course-1", "quiz/1", 10, 20);
+    await getQuizAttempt("token", "attempt/1");
     await startQuizAttempt("token", "quiz-1", "start-id");
     await saveQuizAnswers("token", "attempt-1", [{ question_id: "q1", selected_option_id: "b" }]);
     await submitQuizAttempt("token", "attempt-1", "submit-id");
     expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? "GET"])).toEqual([
       ["/api/v1/courses/course-1/practice-quizzes?limit=20&offset=0", "GET"],
       ["/api/v1/courses/course-1/practice-quizzes/quiz%2F1", "GET"],
+      ["/api/v1/courses/course-1/practice-quizzes/quiz%2F1/attempts?limit=10&offset=20", "GET"],
+      ["/api/v1/quiz-attempts/attempt%2F1", "GET"],
       ["/api/v1/quizzes/quiz-1/attempts", "POST"],
       ["/api/v1/quiz-attempts/attempt-1/answers", "PUT"],
       ["/api/v1/quiz-attempts/attempt-1/submit", "POST"],
     ]);
-    expect(JSON.parse(String(fetchMock.mock.calls[2]![1]?.body))).toEqual({ client_request_id: "start-id" });
-    expect(JSON.parse(String(fetchMock.mock.calls[3]![1]?.body))).toEqual({
+    expect(JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))).toEqual({ client_request_id: "start-id" });
+    expect(JSON.parse(String(fetchMock.mock.calls[5]![1]?.body))).toEqual({
       answers: [{ question_id: "q1", selected_option_id: "b" }],
     });
-    expect(JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))).toEqual({ client_request_id: "submit-id" });
+    expect(JSON.parse(String(fetchMock.mock.calls[6]![1]?.body))).toEqual({ client_request_id: "submit-id" });
   });
 
   it("keeps 409 conflicts terminal for the caller", async () => {

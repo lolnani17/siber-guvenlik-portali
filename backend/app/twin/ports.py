@@ -9,6 +9,7 @@ routes and the rest of the app do not change with the engine.
 from dataclasses import dataclass
 from typing import Protocol
 
+from app.voice.consent import MediaIdentity
 from app.voice.ports import SpeechAudio
 
 
@@ -27,6 +28,10 @@ class TalkingHeadEngine(Protocol):
 
 
 class TalkingHead(Protocol):
+    media_identity: MediaIdentity
+
+    def check_current_consent(self) -> None: ...
+
     #: Shown to students next to every video; must say it is generated and whose likeness it is.
     video_label: str
 

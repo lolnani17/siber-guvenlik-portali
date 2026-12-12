@@ -44,6 +44,23 @@ export type PracticeQuizPage = {
   offset: number;
 };
 
+export type PracticeAttemptSummary = {
+  id: string;
+  quiz_id: string;
+  status: "in_progress" | "submitted";
+  started_at: string;
+  submitted_at: string | null;
+  score_points: number | null;
+  max_points: number | null;
+  score_percent: string | null;
+};
+export type PracticeAttemptPage = {
+  items: PracticeAttemptSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type AttemptAnswerResult = {
   question_id: string;
   selected_option_id: string | null;
@@ -98,6 +115,24 @@ export function practiceQuizzes(
 
 export function practiceQuiz(token: string, courseId: string, quizId: string): Promise<PracticeQuiz> {
   return request(token, `${coursePath(courseId)}/practice-quizzes/${encodeURIComponent(quizId)}`);
+}
+
+export function practiceQuizAttempts(
+  token: string,
+  courseId: string,
+  quizId: string,
+  limit = 20,
+  offset = 0,
+): Promise<PracticeAttemptPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return request(
+    token,
+    `${coursePath(courseId)}/practice-quizzes/${encodeURIComponent(quizId)}/attempts?${query}`,
+  );
+}
+
+export function getQuizAttempt(token: string, attemptId: string): Promise<QuizAttempt> {
+  return request(token, `/quiz-attempts/${encodeURIComponent(attemptId)}`);
 }
 
 export function startQuizAttempt(

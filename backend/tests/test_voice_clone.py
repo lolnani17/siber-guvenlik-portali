@@ -16,6 +16,8 @@ TODAY = date(2026, 12, 1)
 def _write(path, **overrides):
     record = {
         "speaker": "Şeref Hoca",
+        "course_id": "00000000-0000-4000-8000-000000000001",
+        "teacher_user_id": "00000000-0000-4000-8000-000000000002",
         "signed_on": "2026-11-20",
         "document_ref": "İmzalı rıza formu, arşiv no 12",
         "scopes": ["tutor_answers"],
@@ -57,7 +59,10 @@ def test_consent_that_does_not_cover_today_or_this_use_is_refused(tmp_path, over
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"speaker": " "}, {"document_ref": ""}, {"scopes": "tutor_answers"}, {"signed_on": "20.11.2026"}],
+    [
+        {"speaker": " "}, {"document_ref": ""}, {"scopes": "tutor_answers"},
+        {"signed_on": "20.11.2026"}, {"course_id": None}, {"teacher_user_id": "invalid"},
+    ],
 )
 def test_incomplete_record_is_refused(tmp_path, overrides):
     with pytest.raises(ConsentMissing):

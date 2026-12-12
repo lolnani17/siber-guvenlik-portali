@@ -9,17 +9,22 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, update
 
 from app.auth.deps import current_user
 from app.auth.schemas import CurrentUser
 from app.core.config import Settings
+from app.courses.models import Course, Enrollment
 from app.main import app
 from app.twin import router as twin_router
 from app.twin.consented import ConsentedTalkingHead, video_label
 from app.twin.ports import TwinUnavailable, TwinVideo
 from app.twin.sadtalker import SadTalkerEngine, SadTalkerOptions
 from app.twin.setup import build_talking_head, enhancer_option
+from app.voice.clone import ClonedVoiceTTS
+from app.voice.consent import MediaIdentity
 from app.voice.ports import SpeechAudio
+from app.tutor_api.models import TutorConversation
 
 # DB-backed fixtures from the tutor API tests (skip without COURSE_TEST_DATABASE_URL).
 from tests.test_tutor_api import FakeProvider, tutor_db, tutor_scenario  # noqa: F401
@@ -31,6 +36,8 @@ SPEECH = SpeechAudio(data=b"RIFF....WAVE", media_type="audio/wav")
 def _consent(path: Path, **overrides) -> Path:
     record = {
         "speaker": "Şeref Hoca",
+        "course_id": "00000000-0000-4000-8000-000000000001",
+        "teacher_user_id": "00000000-0000-4000-8000-000000000002",
         "signed_on": "2026-11-20",
         "document_ref": "İmzalı rıza formu, arşiv no 12",
         "scopes": ["tutor_answers", "twin_video"],
@@ -335,6 +342,7 @@ def test_real_worker_script_ships_with_the_app_and_is_off_by_default():
 
 
 class FakeHead:
+    media_identity = MediaIdentity(uuid4(), uuid4(), "Şeref Hoca")
     video_label = video_label("Şeref Hoca")
 
     def __init__(self):
@@ -343,6 +351,9 @@ class FakeHead:
     async def render(self, speech):
         self.calls.append(speech)
         return TwinVideo(data=b"MP4", media_type="video/mp4")
+
+    def check_current_consent(self):
+        pass
 
 
 class FakeTTS:
@@ -372,10 +383,17 @@ def configured():
         app.dependency_overrides.pop(current_user, None)
 
 
-def test_config_gives_the_ui_both_labels(configured):
+def test_config_gives_the_ui_both_labels(configured, monkeypatch):
+    head, _ = configured
+
+    async def authorize(session, media, *, course_id, student_sub):
+        return course_id == media.course_id
+
+    monkeypatch.setattr(twin_router, "can_use_media", authorize)
     _as({"student"})
     with TestClient(app) as client:
-        response = client.get("/api/v1/twin/config")
+        assert client.get("/api/v1/twin/config").json()["video_output"] is False
+        response = client.get("/api/v1/twin/config", params={"course_id": str(head.media_identity.course_id)})
     assert response.json() == {
         "video_output": True,
         "video_label": FakeHead.video_label,
@@ -452,6 +470,7 @@ def test_video_shows_only_the_callers_own_completed_answer(tutor_scenario, monke
 
     monkeypatch.setattr(twin_router, "_limiter", twin_router.VoiceRateLimiter())
     head, tts = FakeHead(), FakeTTS()
+    head.media_identity = MediaIdentity(tutor_scenario.course_id, tutor_scenario.user_id, "Şeref Hoca")
     app.state.talking_head, app.state.text_to_speech = head, tts
     try:
         with tutor_scenario.as_user(provider=Cited()) as client:
@@ -476,3 +495,86 @@ def test_video_shows_only_the_callers_own_completed_answer(tutor_scenario, monke
     assert tts.texts == ["Başlık. Güvenlik duvarı trafiği süzer."]  # citations never spoken
     assert len(head.calls) == 1
     assert not_an_answer.status_code == foreign.status_code == 404
+
+
+
+def test_clone_and_avatar_are_bound_to_the_consented_course_and_owner(tutor_scenario, tmp_path, monkeypatch):
+    s = tutor_scenario
+    other_course = uuid4()
+    values = {"course_id": str(s.course_id), "teacher_user_id": str(s.user_id)}
+    record = _consent(tmp_path / "consent.json", **values)
+    video_engine, audio_engine = FakeEngine(), FakeTTS()
+    head = ConsentedTalkingHead(video_engine, record, today=lambda: TODAY)
+    voice = ClonedVoiceTTS(audio_engine, record, today=lambda: TODAY)
+    monkeypatch.setattr(app.state, "talking_head", head, raising=False)
+    monkeypatch.setattr(app.state, "text_to_speech", voice, raising=False)
+    monkeypatch.setattr(twin_router, "_limiter", twin_router.VoiceRateLimiter())
+    from app.voice import router as voice_router
+    monkeypatch.setattr(voice_router, "_limiter", voice_router.VoiceRateLimiter())
+
+    async def seed_other_course():
+        async with s.db.sessions() as db, db.begin():
+            db.add(Course(id=other_course, code=f"MEDIA-{other_course.hex[:8]}", term="2026",
+                          title="Other teacher's course", owner_user_id=s.other_id))
+            await db.flush()
+            db.add(Enrollment(user_id=s.user_id, course_id=other_course))
+
+    async def remove_other_course():
+        async with s.db.sessions() as db, db.begin():
+            await db.execute(delete(TutorConversation).where(TutorConversation.course_id == other_course))
+            await db.execute(delete(Course).where(Course.id == other_course))
+
+    async def change_owner():
+        async with s.db.sessions() as db, db.begin():
+            await db.execute(update(Course).where(Course.id == s.course_id).values(owner_user_id=s.other_id))
+
+    def answer(client, course_id):
+        conversation = client.post("/api/v1/tutor/conversations", json={"course_id": str(course_id)})
+        assert conversation.status_code == 201
+        sent = client.post(
+            f"/api/v1/tutor/conversations/{conversation.json()['id']}/messages",
+            json={"client_request_id": str(uuid4()), "mode": "answer_question", "content": "Test"},
+        )
+        assert sent.status_code == 201
+        return sent.json()["assistant_message"]["id"]
+
+    asyncio.run(seed_other_course())
+    try:
+        with s.as_user(provider=FakeProvider()) as client:
+            app.dependency_overrides[twin_router.get_settings] = lambda: Settings(
+                _env_file=None, app_env="test", twin_requests_per_minute=20,
+                voice_requests_per_minute=20,
+            )
+            own_id, foreign_course_id = answer(client, s.course_id), answer(client, other_course)
+            video = f"/api/v1/twin/messages/{own_id}/video"
+            speech = f"/api/v1/voice/messages/{own_id}/speech"
+            for course_id, expected in ((s.course_id, True), (other_course, False)):
+                for module, field in (("voice", "speech_output"), ("twin", "video_output")):
+                    config = client.get(f"/api/v1/{module}/config", params={"course_id": str(course_id)})
+                    assert config.json()[field] is expected
+            assert client.get(f"/api/v1/twin/messages/{foreign_course_id}/video").status_code == 404
+            assert client.get(f"/api/v1/voice/messages/{foreign_course_id}/speech").status_code == 404
+            assert video_engine.calls == [] and audio_engine.texts == []
+
+            # A voice authorized for a different media identity cannot be used in the avatar.
+            other_record = _consent(tmp_path / "other.json", course_id=str(other_course),
+                                    teacher_user_id=str(s.other_id), speaker="Other teacher")
+            other_voice = ClonedVoiceTTS(audio_engine, other_record, today=lambda: TODAY)
+            with monkeypatch.context() as patch:
+                patch.setattr(app.state, "text_to_speech", other_voice)
+                assert client.get(video).status_code == 503
+                assert video_engine.calls == [] and audio_engine.texts == []
+            assert client.get(video).status_code == 200
+            assert client.get(speech).status_code == 200
+
+            _consent(record, **values, withdrawn_on=TODAY.isoformat())
+            assert client.get(video).status_code == 503 and client.get(speech).status_code == 503
+            assert client.get("/api/v1/twin/config", params={"course_id": str(s.course_id)}).json()["video_output"] is False
+            assert len(video_engine.calls) == 1 and len(audio_engine.texts) == 2
+
+            _consent(record, **values)
+            asyncio.run(change_owner())
+            assert client.get(video).status_code == 404 and client.get(speech).status_code == 404
+            assert len(video_engine.calls) == 1 and len(audio_engine.texts) == 2
+    finally:
+        asyncio.run(remove_other_course())

@@ -34,9 +34,9 @@ async function call(token: string, path: string, init: RequestInit = {}): Promis
 }
 
 /** Voice features are optional: a failure hides the buttons, but an expired session is reported. */
-export async function voiceConfig(token: string): Promise<VoiceConfig> {
+export async function voiceConfig(token: string, courseId?: string): Promise<VoiceConfig> {
   try {
-    return (await (await call(token, "/config")).json()) as VoiceConfig;
+    return (await (await call(token, courseId ? `/config?course_id=${encodeURIComponent(courseId)}` : "/config")).json()) as VoiceConfig;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) throw error;
     return OFF;

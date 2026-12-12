@@ -43,12 +43,17 @@ class ConsentedTalkingHead:
         self._today = today
         # Fails closed at start-up: without valid consent the avatar is not offered at all.
         consent = self._require()
+        self.media_identity = consent.media_identity
         self.video_label = video_label(consent.speaker)
 
     def _require(self) -> VoiceConsent:
         return check_consent(self._consent_file, self._today())
 
+    def check_current_consent(self) -> None:
+        if self._require().media_identity != self.media_identity:
+            raise TwinUnavailable("The approved video identity changed; reload authorized assets.")
+
     async def render(self, speech: SpeechAudio) -> TwinVideo:
         # Checked on every video, so a withdrawal written to the record stops it at once.
-        self._require()
+        self.check_current_consent()
         return await self._engine.render(speech)

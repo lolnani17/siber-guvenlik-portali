@@ -16,6 +16,8 @@ Hoca'nın imzaladığı formda en az şunlar olmalı:
 ```json
 {
   "speaker": "Şeref Hoca",
+  "course_id": "<izinli-ders-uuid>",
+  "teacher_user_id": "<ogretmen-portal-profil-uuid>",
   "signed_on": "2026-11-20",
   "document_ref": "İmzalı rıza formu, arşiv no 12",
   "scopes": ["tutor_answers"],
@@ -23,6 +25,13 @@ Hoca'nın imzaladığı formda en az şunlar olmalı:
   "withdrawn_on": null
 }
 ```
+
+`course_id` ve `teacher_user_id`, imzalı iznin kapsadığı dersi ve o dersin sahibi
+öğretmenin **portal profil UUID'sini** belirtir. Her iki alan zorunludur. Öğrencinin
+aktif kaydı ile veritabanındaki güncel ders sahibi her istekte denetlenir.
+Klon ses ve avatar birlikte kullanıldığında ders, öğretmen ve konuşmacı bilgileri
+eşleşmelidir. Farklı medya veya ders için izin kaydıyla birlikte yetkili varlıkları
+yapılandırıp sağlayıcıyı yeniden başlatın. Geri çekme için yeniden başlatma gerekmez.
 
 - **Geri çekme:** `withdrawn_on` alanına tarih yazmak yeterli. Bir sonraki cevaptan itibaren klon ses üretilmez, uygulamayı yeniden başlatmak gerekmez.
 - **Kayıt yoksa ya da geçersizse:** klon ses hiç açılmaz. Uygulama genel sesle de devam etmez, ses düğmeleri gizlenir; yanlış ses çalınmaz.

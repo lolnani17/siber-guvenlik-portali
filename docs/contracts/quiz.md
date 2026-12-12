@@ -139,6 +139,9 @@ Successful response shape excerpt (IDs are illustrative; production `questions` 
 | `POST /quiz-attempts/{attempt_id}/submit` | Attempt owner | Finalize and score server-side; first `201`, idempotent replay `200` |
 | `GET /quiz-attempts/{attempt_id}` | Student owner; owning teacher for official quiz | `200`, redacted by role and answer-visibility policy |
 | `GET /courses/{course_id}/quizzes/{quiz_id}/attempts` | Owning teacher/admin; official quiz only | `200` roster/results, no practice data |
+| `GET /courses/{course_id}/practice-quizzes/{quiz_id}/attempts` | Quiz owner, enrolled student | `200` paginated summaries of the caller's practice attempts only |
+
+The student practice-attempt list uses `limit`/`offset` (defaults `20`/`0`, limit `1`–`100`, offset `0`–`1,000,000`) and sorts submitted attempts newest first, followed by in-progress attempts. It returns attempt IDs, status, timestamps, and stored score fields; it does not return student IDs, selected answers, answer keys, correctness, or explanations. A student opens an individual entry through `GET /quiz-attempts/{attempt_id}`, which rechecks enrollment and ownership and applies the quiz's existing `answer_visibility` policy. A different student or mismatched course receives the existing non-disclosing `404` response.
 
 Start request: `{ "client_request_id": "uuid" }`. Answer request: `{ "answers": [{"question_id": "uuid", "selected_option_id": "a"}] }`. Submit request: `{ "client_request_id": "uuid" }`. Unknown question/option IDs, duplicate question answers, or answers outside the attempt snapshot are rejected. Correctness and score are calculated only by the backend. An attempt records its question/options snapshot when started; later quiz edits cannot change that attempt. A published quiz becomes immutable as soon as any attempt starts.
 

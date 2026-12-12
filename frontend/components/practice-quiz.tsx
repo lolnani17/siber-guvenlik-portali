@@ -5,12 +5,15 @@ import { ApiError, describeError } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import {
   generatePracticeQuiz,
+  getQuizAttempt,
+  practiceQuizAttempts,
   practiceQuizzes,
   saveQuizAnswers,
   startQuizAttempt,
   submitQuizAttempt,
   type PracticeDifficulty,
   type PracticeQuiz,
+  type PracticeAttemptSummary,
   type PracticeQuizRequest,
   type QuizAttempt,
 } from "@/lib/quizzes";
@@ -52,15 +55,21 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
   const [result, setResult] = useState<QuizAttempt | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [screen, setScreen] = useState<Screen>("form");
-  const [busy, setBusy] = useState<"generate" | "start" | "submit" | null>(null);
+  const [busy, setBusy] = useState<"generate" | "start" | "submit" | "history" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryableGeneration, setRetryableGeneration] = useState(false);
   const [retryAt, setRetryAt] = useState<number | null>(null);
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [retryableSubmit, setRetryableSubmit] = useState(false);
+  const [attemptHistory, setAttemptHistory] = useState<PracticeAttemptSummary[]>([]);
+  const [attemptHistoryTotal, setAttemptHistoryTotal] = useState(0);
+  const [attemptHistoryOffset, setAttemptHistoryOffset] = useState(0);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [statusCheckOnly, setStatusCheckOnly] = useState(false);
   const generationRequest = useRef<PracticeQuizRequest | null>(null);
   const attemptRequestId = useRef<string | null>(null);
   const submissionRequestId = useRef<string | null>(null);
+  const pendingSubmission = useRef<{ requestId: string; answers: { question_id: string; selected_option_id: string }[]; resumeAllowed: boolean } | null>(null);
 
   const loadPrevious = useCallback(async () => {
     try {
@@ -141,6 +150,7 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
       setAttempt(started);
       setAnswers({});
       submissionRequestId.current = null;
+      pendingSubmission.current = null;
       setScreen("attempt");
     } catch (error) {
       handleAuthError(error);
@@ -150,45 +160,161 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
     }
   };
 
-  const submitAttempt = async () => {
-    if (!attempt || busy) return;
-    setBusy("submit");
-    setErrorMessage(null);
-    setRetryableSubmit(false);
-    submissionRequestId.current ??= crypto.randomUUID();
+  const showAttemptResult = (saved: QuizAttempt) => {
+    setAttempt(saved);
+    setResult(saved);
+    setAnswers(Object.fromEntries(saved.answers.flatMap((answer) =>
+      answer.selected_option_id ? [[answer.question_id, answer.selected_option_id]] : [],
+    )));
+    setScreen(saved.status === "submitted" ? "result" : "attempt");
+  };
+
+  const loadOlderAttempts = async (selectedQuiz: PracticeQuiz, offset: number) => {
     try {
-      const selected = attempt.questions.map((question) => ({
-        question_id: question.id,
-        selected_option_id: answers[question.id]!,
-      }));
-      await saveQuizAnswers(token(), attempt.id, selected);
-      const graded = await submitQuizAttempt(
-        token(),
-        attempt.id,
-        submissionRequestId.current,
-      );
-      setResult(graded);
-      setScreen("result");
+      const page = await practiceQuizAttempts(token(), courseId, selectedQuiz.id, 20, offset);
+      setAttemptHistory((current) => offset === 0 ? page.items : [...current, ...page.items]);
+      setAttemptHistoryTotal(page.total);
+      setAttemptHistoryOffset(offset + page.items.length);
+      setHistoryError(null);
     } catch (error) {
       handleAuthError(error);
-      setRetryableSubmit(error instanceof ApiError && error.code === "network_error");
+      setHistoryError(quizErrorText(error));
+    }
+  };
+
+  const refreshAttemptHistory = async (selectedQuiz: PracticeQuiz) => {
+    try {
+      const page = await practiceQuizAttempts(token(), courseId, selectedQuiz.id);
+      setAttemptHistory(page.items);
+      setAttemptHistoryTotal(page.total);
+      setAttemptHistoryOffset(page.items.length);
+    } catch (error) {
+      handleAuthError(error);
+      setHistoryError(quizErrorText(error));
+    }
+  };
+
+  const openQuiz = async (selected: PracticeQuiz) => {
+    if (busy) return;
+    setBusy("history");
+    setQuiz(selected);
+    setAttempt(null);
+    setResult(null);
+    setAnswers({});
+    setErrorMessage(null);
+    setAttemptHistory([]);
+    setAttemptHistoryTotal(0);
+    setAttemptHistoryOffset(0);
+    setHistoryError(null);
+    setRetryableGeneration(false);
+    generationRequest.current = null;
+    attemptRequestId.current = null;
+    submissionRequestId.current = null;
+    pendingSubmission.current = null;
+    try {
+      const page = await practiceQuizAttempts(token(), courseId, selected.id);
+      setAttemptHistory(page.items);
+      setAttemptHistoryTotal(page.total);
+      setAttemptHistoryOffset(page.items.length);
+      const defaultAttempt = page.items.find((item) => item.status === "submitted") ?? page.items[0];
+      if (defaultAttempt) {
+        const saved = await getQuizAttempt(token(), defaultAttempt.id);
+        showAttemptResult(saved);
+      } else {
+        setScreen("preview");
+      }
+    } catch (error) {
+      handleAuthError(error);
+      setScreen("preview");
+      setHistoryError(quizErrorText(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const selectHistoryAttempt = async (summary: PracticeAttemptSummary) => {
+    if (busy) return;
+    setBusy("history");
+    setErrorMessage(null);
+    try {
+      const saved = await getQuizAttempt(token(), summary.id);
+      showAttemptResult(saved);
+      submissionRequestId.current = null;
+      pendingSubmission.current = null;
+    } catch (error) {
+      handleAuthError(error);
       setErrorMessage(quizErrorText(error));
     } finally {
       setBusy(null);
     }
   };
 
-  const openQuiz = (selected: PracticeQuiz) => {
-    setQuiz(selected);
-    setAttempt(null);
-    setResult(null);
-    setAnswers({});
+  const recoverSubmission = async (allowOpenAttemptContinuation: boolean) => {
+    if (!attempt || !pendingSubmission.current) return;
+    const pending = pendingSubmission.current;
+    const saved = await getQuizAttempt(token(), attempt.id);
+    if (saved.status === "submitted") {
+      showAttemptResult(saved);
+      setRetryableSubmit(false);
+      setStatusCheckOnly(false);
+      return;
+    }
+    if (!allowOpenAttemptContinuation) {
+      setStatusCheckOnly(false);
+      setRetryableSubmit(pending.resumeAllowed);
+      setErrorMessage(pending.resumeAllowed
+        ? "Deneme hâlâ açık. Kayıtlı yanıtlar doğrulandıktan sonra aynı gönderim kimliğiyle güvenle devam edebilirsin."
+        : "Deneme hâlâ açık. Çakışma nedeniyle yanıtlar tekrar gönderilmedi.");
+      return;
+    }
+    const savedAnswers = new Map(saved.answers.map((answer) => [answer.question_id, answer.selected_option_id]));
+    const alreadySaved = pending.answers.every((answer) => savedAnswers.get(answer.question_id) === answer.selected_option_id);
+    if (!alreadySaved) await saveQuizAnswers(token(), saved.id, pending.answers);
+    const recovered = await submitQuizAttempt(token(), saved.id, pending.requestId);
+    showAttemptResult(recovered);
+      if (quiz) await refreshAttemptHistory(quiz);
+    setRetryableSubmit(false);
+    setStatusCheckOnly(false);
+  };
+
+  const submitAttempt = async () => {
+    if (!attempt || busy) return;
+    setBusy("submit");
     setErrorMessage(null);
-    setRetryableGeneration(false);
-    generationRequest.current = null;
-    attemptRequestId.current = null;
-    submissionRequestId.current = null;
-    setScreen("preview");
+    setRetryableSubmit(false);
+    setStatusCheckOnly(false);
+    submissionRequestId.current ??= crypto.randomUUID();
+    const selected = attempt.questions.map((question) => ({
+      question_id: question.id,
+      selected_option_id: answers[question.id]!,
+    }));
+    pendingSubmission.current = { requestId: submissionRequestId.current, answers: selected, resumeAllowed: false };
+    try {
+      await saveQuizAnswers(token(), attempt.id, selected);
+      const graded = await submitQuizAttempt(token(), attempt.id, submissionRequestId.current);
+      showAttemptResult(graded);
+      if (quiz) await refreshAttemptHistory(quiz);
+    } catch (error) {
+      handleAuthError(error);
+      const ambiguous = error instanceof ApiError && error.code === "network_error";
+      const conflict = error instanceof ApiError && error.status === 409;
+      if (ambiguous || conflict) {
+        pendingSubmission.current.resumeAllowed = ambiguous;
+        try {
+          await recoverSubmission(ambiguous);
+          if (ambiguous) setErrorMessage(null);
+        } catch (recoveryError) {
+          handleAuthError(recoveryError);
+          setRetryableSubmit(true);
+          setStatusCheckOnly(true);
+          setErrorMessage("Gönderim sonucu doğrulanamadı. Güvenli devam için önce deneme durumu yeniden kontrol edilecek.");
+        }
+      } else {
+        setErrorMessage(quizErrorText(error));
+      }
+    } finally {
+      setBusy(null);
+    }
   };
 
   const newQuiz = () => {
@@ -202,6 +328,8 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
     generationRequest.current = null;
     attemptRequestId.current = null;
     submissionRequestId.current = null;
+    pendingSubmission.current = null;
+    setAttemptHistory([]);
     setScreen("form");
   };
 
@@ -322,8 +450,8 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
                         {previous.difficulty} · {previous.question_count} soru · {new Date(previous.created_at).toLocaleDateString("tr-TR")}
                       </p>
                     </div>
-                    <button type="button" className="ml-auto text-sm font-semibold text-accent hover:underline" onClick={() => openQuiz(previous)}>
-                      Quizi aç
+                    <button type="button" className="ml-auto text-sm font-semibold text-accent hover:underline" disabled={busy !== null} onClick={() => void openQuiz(previous)}>
+                      {busy === "history" && quiz?.id === previous.id ? "Geçmiş yükleniyor…" : "Quizi aç"}
                     </button>
                   </li>
                 ))}
@@ -343,6 +471,8 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
             </div>
             <button type="button" className="ml-auto text-sm font-semibold text-accent hover:underline" onClick={newQuiz}>Quiz oluşturma alanına dön</button>
           </div>
+          {historyError && <div className="mt-4"><Notice icon="alert">{historyError}</Notice></div>}
+          {attemptHistory.length > 0 && <AttemptHistory items={attemptHistory} total={attemptHistoryTotal} busy={busy !== null} onSelect={(item) => void selectHistoryAttempt(item)} onLoadMore={() => void loadOlderAttempts(quiz, attemptHistoryOffset)} />}
           <QuestionList questions={quiz.questions} />
           <div className="mt-7 flex flex-wrap items-center gap-4 border-t border-border pt-5">
             <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void startAttempt()}>
@@ -355,6 +485,7 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
 
       {screen === "attempt" && attempt && (
         <section>
+          {attemptHistory.length > 0 && <AttemptHistory items={attemptHistory} total={attemptHistoryTotal} busy={busy !== null} onSelect={(item) => void selectHistoryAttempt(item)} onLoadMore={() => quiz && void loadOlderAttempts(quiz, attemptHistoryOffset)} />}
           <p className="text-[13px] font-semibold text-accent">Pratik quiz · {attempt.questions.length} soru</p>
           <h2 className="mt-1 font-serif text-3xl font-medium">Cevaplarını seç</h2>
           <p className="mt-2 text-sm text-ink-2">Doğru yanıtlar ve açıklamalar değerlendirme tamamlanana kadar gösterilmez.</p>
@@ -373,7 +504,7 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
                         value={option.id}
                         checked={answers[question.id] === option.id}
                         onChange={() => setAnswers((current) => ({ ...current, [question.id]: option.id }))}
-                        disabled={busy !== null}
+                        disabled={busy !== null || retryableSubmit}
                         className="mt-1 accent-accent"
                       />
                       <span><span className="mr-2 font-semibold">{optionLabel(index)}.</span>{option.text}</span>
@@ -389,7 +520,15 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
             </button>
             {busy === "submit" && <span role="status" className="text-sm text-muted">Sonuç kaydediliyor…</span>}
             {!completeAnswers && <span className="text-sm text-muted">Devam etmek için tüm soruları yanıtla.</span>}
-            {retryableSubmit && <button type="button" className="text-sm font-semibold text-accent hover:underline" disabled={busy !== null} onClick={() => void submitAttempt()}>Aynı gönderimi tekrar dene</button>}
+            {retryableSubmit && <button type="button" className="text-sm font-semibold text-accent hover:underline" disabled={busy !== null} onClick={() => {
+              if (!attempt || !pendingSubmission.current) return;
+              setBusy("submit");
+              setErrorMessage(null);
+              void recoverSubmission(pendingSubmission.current?.resumeAllowed === true && !statusCheckOnly).catch((error) => {
+                handleAuthError(error);
+                setErrorMessage("Deneme durumu alınamadı. Hiçbir yanıt tekrar gönderilmedi.");
+              }).finally(() => setBusy(null));
+            }}>{statusCheckOnly ? "Önce deneme durumunu kontrol et" : "Aynı gönderimi güvenle tamamla"}</button>}
           </div>
         </section>
       )}
@@ -402,7 +541,12 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
             <p className="mt-4 font-serif text-5xl font-medium">{result.score_points} / {result.max_points}</p>
           )}
           {result.score_percent !== null && <p className="mt-2 text-ink-2">Başarı: %{Number(result.score_percent).toLocaleString("tr-TR")}</p>}
+          {(() => {
+            const classified = result.answers.filter((answer) => answer.is_correct !== null && answer.is_correct !== undefined);
+            return classified.length > 0 ? <p className="mt-1 text-sm text-ink-2">Doğru: {classified.filter((answer) => answer.is_correct).length} · Yanlış: {classified.filter((answer) => !answer.is_correct).length}</p> : null;
+          })()}
           <p className="mt-2 text-sm text-muted">Bu sonuç pratik çalışmandır; resmi ders notuna eklenmez.</p>
+          {attemptHistory.length > 0 && <AttemptHistory items={attemptHistory} total={attemptHistoryTotal} busy={busy !== null} onSelect={(item) => void selectHistoryAttempt(item)} onLoadMore={() => quiz && void loadOlderAttempts(quiz, attemptHistoryOffset)} />}
           <ul className="mt-6 space-y-4">
             {result.questions.map((question) => {
               const answer = result.answers.find((item) => item.question_id === question.id);
@@ -413,6 +557,7 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
                 <li key={question.id} className="rounded-xl border border-border bg-surface p-5">
                   <p className="text-xs font-semibold text-muted">Soru {question.position}</p>
                   <h3 className="mt-1 font-serif text-xl font-medium">{question.prompt}</h3>
+                  {answer?.selected_option_id && <p className="mt-2 text-sm">Seçtiğin yanıt: {question.options.find((option) => option.id === answer.selected_option_id)?.text ?? "Seçilen seçenek"}</p>}
                   {answer?.is_correct !== null && answer?.is_correct !== undefined && (
                     <p className="mt-3 text-sm font-semibold">{answer.is_correct ? "Doğru yanıt" : "Yanlış yanıt"}</p>
                   )}
@@ -432,6 +577,26 @@ export function PracticeQuizFlow({ courseId }: { courseId: string }) {
       )}
     </main>
   );
+}
+
+function AttemptHistory({ items, total, busy, onSelect, onLoadMore }: {
+  items: PracticeAttemptSummary[];
+  total: number;
+  busy: boolean;
+  onSelect: (item: PracticeAttemptSummary) => void;
+  onLoadMore: () => void;
+}) {
+  if (!items.length) return null;
+  return <section aria-label="Deneme geçmişi" className="my-5 rounded-lg border border-border bg-surface p-4">
+    <h3 className="font-semibold">Deneme geçmişin</h3>
+    <ol className="mt-2 space-y-2">
+      {items.map((item, index) => <li key={item.id} className="flex flex-wrap items-center gap-3 text-sm">
+        <span>{item.status === "submitted" ? `Deneme ${index + 1} · ${item.score_points ?? 0}/${item.max_points ?? 0} · ${item.score_percent ?? 0}%` : `Deneme ${index + 1} · Devam ediyor`}</span>
+        <button type="button" className="ml-auto font-semibold text-accent hover:underline" disabled={busy} onClick={() => onSelect(item)}>{item.status === "submitted" ? "Sonucu aç" : "Denemeye dön"}</button>
+      </li>)}
+    </ol>
+    {items.length < total && <button type="button" className="mt-3 text-sm font-semibold text-accent hover:underline" disabled={busy} onClick={onLoadMore}>Önceki denemeleri yükle</button>}
+  </section>;
 }
 
 function QuestionList({ questions }: { questions: PracticeQuiz["questions"] }) {

@@ -20,6 +20,7 @@ from app.quizzes.schemas import (
     PracticeQuizGenerateRequest,
     PracticeQuizList,
     PracticeQuizRead,
+    PracticeAttemptList,
     TeacherAttemptList,
 )
 
@@ -133,6 +134,31 @@ async def list_practice_quizzes(
         return PracticeQuizList(items=items, total=total, limit=limit, offset=offset)
     except (practice.PracticeQuizNotFound, practice.PracticeQuizForbidden) as exc:
         _raise_practice_error(exc)
+
+
+@router.get(
+    "/courses/{course_id}/practice-quizzes/{quiz_id}/attempts",
+    response_model=PracticeAttemptList,
+)
+async def list_practice_quiz_attempts(
+    course_id: UUID,
+    quiz_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    identity: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> PracticeAttemptList:
+    try:
+        return await service.list_student_practice_attempts(
+            session,
+            course_id=course_id,
+            quiz_id=quiz_id,
+            identity=identity,
+            limit=limit,
+            offset=offset,
+        )
+    except (service.QuizNotFound, service.QuizForbidden) as exc:
+        _raise_api_error(exc)
 
 
 @router.post(

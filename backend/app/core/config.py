@@ -2,7 +2,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
     # silently switch provider, embedding space or refusal threshold.
     llm_tutor_model: str = "gemini/gemini-3.5-flash"
+    # Dedicated, explicitly approved local provider and model for rubric suggestions.
+    llm_grading_provider: str | None = None
+    llm_grading_model: str | None = None
     llm_fallback_models: list[str] = []
     llm_api_key: SecretStr | None = None
     llm_api_base: str | None = None
@@ -48,6 +51,13 @@ class Settings(BaseSettings):
     # Whole answer across all attempts. Must stay below TUTOR_PROVIDER_TIMEOUT_SECONDS
     # (default 45 s); raise both when relying on the slow local fallback model.
     llm_total_timeout_seconds: float = 40.0
+    # Optional per-model attempt limit for AI practice quiz generation. When unset,
+    # quizzes retain the shared LLM_TIMEOUT_SECONDS behavior.
+    quiz_generation_timeout_seconds: float | None = Field(default=None, gt=0)
+    # AI rubric suggestions (M3, optional). Off by default: the student's text is sent to the
+    # configured LLM provider, which needs the institution's KVKK approval for a cloud model.
+    assignment_ai_suggestions: bool = False
+    assignment_ai_requests_per_minute: int = Field(default=6, ge=1)  # per teacher
     llm_max_output_tokens: int = 1200  # room for a structured lesson
     # Thinking models (Gemini 3+) spend output tokens on hidden reasoning before the answer.
     # Cloud calls get this effort level plus extra token headroom so the lesson is not cut
@@ -107,6 +117,17 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def quiz_timeout_fits_llm_budget(self) -> "Settings":
+        if (
+            self.quiz_generation_timeout_seconds is not None
+            and self.quiz_generation_timeout_seconds > self.llm_total_timeout_seconds
+        ):
+            raise ValueError(
+                "QUIZ_GENERATION_TIMEOUT_SECONDS must not exceed LLM_TOTAL_TIMEOUT_SECONDS."
+            )
+        return self
 
 
 @lru_cache

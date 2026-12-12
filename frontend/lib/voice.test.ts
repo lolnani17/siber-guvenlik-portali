@@ -10,8 +10,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe("voiceConfig", () => {
   it("returns what the server offers", async () => {
     const config = { speech_input: true, speech_output: true, voice_label: "Yapay ses" };
-    vi.stubGlobal("fetch", respond(200, config));
-    await expect(voiceConfig("t")).resolves.toEqual(config);
+    const fetchMock = respond(200, config);
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(voiceConfig("t", "c/1")).resolves.toEqual(config);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/voice/config?course_id=c%2F1");
   });
 
   it.each([403, 503])("hides voice when the server answers %i", async (status) => {
