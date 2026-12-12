@@ -284,6 +284,13 @@ The v1 contract is JSON only. Do not implement SSE, WebSocket, TTS, voice clonin
 - Future streaming may negotiate a versioned SSE representation (or a separately documented `/stream` route) with stable `started`, `delta`, `citation`, `completed`, and `error` events. Persist the same message IDs and final JSON-equivalent result; streaming must not change auth, ownership, course scope, or idempotency.
 - Future audio/avatar rendering is a separate output-renderer port over a completed assistant message. It may return an `audio` or `avatar_session` asset reference with media type, expiry, and AI disclosure; media bytes are not embedded in chat JSON. A written professor consent/withdrawal and retention policy is a prerequisite for using voice or likeness.
 
+PR #42 extends media discovery with optional `course_id` on `GET /voice/config` and
+`GET /twin/config`. Personalized media is hidden unless the verified student is enrolled
+in the consented course and its current owner matches the consent record. Without this
+query parameter, generic Piper output and STT remain discoverable. Message media endpoints
+derive the course from the caller's stored Tutor conversation and independently enforce the
+same restrictions before synthesis. See [the media setup](../twin-avatar.md).
+
 ## 8. Frontend examples
 
 ```ts

@@ -26,9 +26,11 @@ import {
   type TutorMessage,
   type TutorMode,
 } from "@/lib/tutor";
+import { type TwinConfig, twinConfig } from "@/lib/twin";
 import { type VoiceConfig, voiceConfig } from "@/lib/voice";
 import { Icon } from "@/components/icons";
 import { Notice, textLink } from "@/components/shell";
+import { TwinVideoButton } from "@/components/twin-video";
 import { ListenButton, MicButton } from "@/components/voice-controls";
 
 /** A message as shown on screen: persisted ones plus the student's in-flight turn. */
@@ -215,6 +217,7 @@ export function TutorChat({
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [voice, setVoice] = useState<VoiceConfig | null>(null);
+  const [twin, setTwin] = useState<TwinConfig | null>(null);
   // Voice conversation: spoken questions are sent right away and answers are read aloud.
   // Text stays on screen either way, and typing keeps working in the same conversation.
   const [voiceChat, setVoiceChat] = useState(false);
@@ -232,8 +235,15 @@ export function TutorChat({
   );
 
   useEffect(() => {
-    voiceConfig(token()).then(setVoice).catch(handleAuthError);
-  }, [token, handleAuthError]);
+    let active = true;
+    voiceConfig(token(), courseId).then((config) => {
+      if (active) setVoice(config);
+    }).catch(handleAuthError);
+    twinConfig(token(), courseId).then((config) => {
+      if (active) setTwin(config);
+    }).catch(handleAuthError);
+    return () => { active = false; };
+  }, [courseId, token, handleAuthError]);
 
   useEffect(() => {
     listConversations(token(), courseId)
@@ -463,14 +473,27 @@ export function TutorChat({
                         : undefined
                     }
                     listen={
-                      voice?.speech_output && m.status === "completed" && m.content ? (
-                        <ListenButton
-                          messageId={m.serverId ?? m.id}
-                          token={token}
-                          voiceLabel={voice.voice_label ?? "Yapay ses"}
-                          autoPlay={!!autoPlayId && (m.serverId ?? m.id) === autoPlayId}
-                          onAuthError={handleAuthError}
-                        />
+                      m.status === "completed" && m.content ? (
+                        <>
+                          {voice?.speech_output && (
+                            <ListenButton
+                              messageId={m.serverId ?? m.id}
+                              token={token}
+                              voiceLabel={voice.voice_label ?? "Yapay ses"}
+                              autoPlay={!!autoPlayId && (m.serverId ?? m.id) === autoPlayId}
+                              onAuthError={handleAuthError}
+                            />
+                          )}
+                          {twin?.video_output && (
+                            <TwinVideoButton
+                              messageId={m.serverId ?? m.id}
+                              token={token}
+                              videoLabel={twin.video_label ?? "Yapay zekâ ile üretilmiş video"}
+                              voiceLabel={twin.voice_label ?? "Yapay ses"}
+                              onAuthError={handleAuthError}
+                            />
+                          )}
+                        </>
                       ) : null
                     }
                   />

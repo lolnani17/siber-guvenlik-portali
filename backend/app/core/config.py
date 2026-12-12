@@ -77,12 +77,34 @@ class Settings(BaseSettings):
     # Cloned voice (app/voice/clone.py): an engine name and the professor's consent record.
     voice_clone_engine: str | None = None
     voice_clone_consent_file: str | None = None
+    # VOICE_CLONE_ENGINE=xtts (app/voice/xtts.py): its own Python and the professor's recordings
+    # (one WAV, several separated by ';', or a folder), kept outside Git.
+    voice_xtts_python: str | None = None
+    voice_xtts_reference: str | None = None
+    voice_xtts_timeout_seconds: float = 120.0
     voice_whisper_model: str = "small"
     voice_piper_model: str = "models/piper/tr_TR-dfki-medium.onnx"
     voice_espeak_data_dir: str | None = None  # see app/voice/local.py PiperTTS
     voice_max_upload_bytes: int = 5_000_000
     voice_max_seconds: float = 60.0
     voice_requests_per_minute: int = 20  # per student, transcribing and speaking together
+
+    # Talking avatar (digital twin stage 3b, app/twin/, docs/twin-avatar.md). Needs a CUDA GPU,
+    # the voice output above and the professor's consent record with the "twin_video" scope.
+    twin_provider: str = "none"  # none | sadtalker
+    twin_consent_file: str | None = None  # same record as the cloned voice is fine
+    twin_source_image: str | None = None  # the professor's portrait, kept outside Git
+    twin_sadtalker_dir: str | None = None
+    twin_sadtalker_python: str | None = None
+    twin_sadtalker_size: int = 256
+    twin_sadtalker_preprocess: str = "crop"
+    twin_sadtalker_still: bool = True
+    twin_sadtalker_enhancer: str | None = None  # none | gfpgan (sharper, ~2.5x slower)
+    # Keep one SadTalker process with its models loaded: ~20 s less per video on an RTX 4060.
+    twin_sadtalker_worker: bool = False
+    twin_render_timeout_seconds: float = 300.0
+    twin_max_chars: int = 300  # longer answers are cut at a sentence end before rendering
+    twin_requests_per_minute: int = 2  # per student; one GPU renders one video at a time
 
     # Retrieval
     rag_top_k: int = 6

@@ -6,6 +6,8 @@ withdrawable consent a precondition. The record is a small JSON file kept outsid
 
     {
       "speaker": "Şeref Hoca",
+      "course_id": "<izinli-ders-uuid>",
+      "teacher_user_id": "<ogretmen-portal-profil-uuid>",
       "signed_on": "2026-11-20",
       "document_ref": "Rıza formu, imzalı tarama: arşiv no 12",
       "scopes": ["tutor_answers", "lectures"],
@@ -20,6 +22,7 @@ import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from uuid import UUID
 
 from app.voice.ports import VoiceUnavailable
 
@@ -31,6 +34,13 @@ class ConsentMissing(VoiceUnavailable):
 
 
 @dataclass(frozen=True)
+class MediaIdentity:
+    course_id: UUID
+    teacher_user_id: UUID
+    speaker: str
+
+
+@dataclass(frozen=True)
 class VoiceConsent:
     speaker: str
     signed_on: date
@@ -38,6 +48,7 @@ class VoiceConsent:
     scopes: frozenset[str]
     expires_on: date | None
     withdrawn_on: date | None
+    media_identity: MediaIdentity
 
     def allows(self, scope: str, today: date) -> bool:
         return (
@@ -75,7 +86,14 @@ def load_consent(path: Path) -> VoiceConsent:
         raise ConsentMissing("The consent record must point to the signed document.")
     if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
         raise ConsentMissing("The consent record must list its scopes.")
+    try:
+        media_identity = MediaIdentity(
+            UUID(raw["course_id"]), UUID(raw["teacher_user_id"]), speaker.strip()
+        )
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise ConsentMissing("Consent must identify the approved course and teacher profile.") from exc
     return VoiceConsent(
+        media_identity=media_identity,
         speaker=speaker.strip(),
         signed_on=_date(raw.get("signed_on"), "signed_on", required=True),
         document_ref=document_ref.strip(),

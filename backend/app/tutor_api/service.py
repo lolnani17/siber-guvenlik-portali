@@ -119,7 +119,9 @@ async def get_conversation(session: AsyncSession, *, user_id: UUID, conversation
     return conversation
 
 
-async def get_completed_answer(session: AsyncSession, *, user_id: UUID, message_id: UUID):
+async def get_completed_answer(
+    session: AsyncSession, *, user_id: UUID, message_id: UUID, required_course_id: UUID | None = None
+):
     """A completed assistant message the caller may read (same owner and course checks as
     get_conversation); anything else is TutorNotFound so foreign IDs reveal nothing."""
     message = (await session.execute(select(TutorMessage).where(
@@ -128,7 +130,9 @@ async def get_completed_answer(session: AsyncSession, *, user_id: UUID, message_
     ))).scalar_one_or_none()
     if message is None or not message.content:
         raise TutorNotFound
-    await get_conversation(session, user_id=user_id, conversation_id=message.conversation_id)
+    conversation = await get_conversation(session, user_id=user_id, conversation_id=message.conversation_id)
+    if required_course_id is not None and conversation.course_id != required_course_id:
+        raise TutorNotFound
     return message
 
 

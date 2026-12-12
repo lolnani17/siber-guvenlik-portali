@@ -16,6 +16,8 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.tutor_api import service as tutor_service
 from app.users.service import get_or_create_user
+from app.voice.clone import ClonedVoiceTTS
+from app.voice.media_access import can_use_media
 from app.voice.limits import VoiceRateLimiter
 from app.voice.ports import AudioRejected, SpeechToText, TextToSpeech, VoiceUnavailable
 from app.voice.text import speakable
@@ -59,12 +61,20 @@ def get_tts(request: Request) -> TextToSpeech:
 
 @router.get("/config")
 async def config(
-    request: Request, response: Response, identity: CurrentUser = Depends(current_user)
+    request: Request, response: Response, course_id: UUID | None = None,
+    identity: CurrentUser = Depends(current_user), session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, bool | str | None]:
     """What the UI may offer: microphone input, spoken answers, and whose voice it is."""
     _student(identity)
     response.headers.update(_PRIVATE)
     tts = getattr(request.app.state, "text_to_speech", None)
+    if isinstance(tts, ClonedVoiceTTS):
+        try:
+            tts.check_current_consent()
+            if not await can_use_media(session, tts.media_identity, course_id=course_id, student_sub=identity.sub):
+                tts = None
+        except VoiceUnavailable:
+            tts = None
     return {
         "speech_input": getattr(request.app.state, "speech_to_text", None) is not None,
         "speech_output": tts is not None,
@@ -114,13 +124,19 @@ async def speech(
     _student(identity)
     _throttle(identity, settings)
     tts = get_tts(request)
+    media = tts.media_identity if isinstance(tts, ClonedVoiceTTS) else None
     user = await get_or_create_user(session, identity)
     try:
         message = await tutor_service.get_completed_answer(
-            session, user_id=user.id, message_id=message_id
+            session, user_id=user.id, message_id=message_id,
+            required_course_id=media.course_id if media else None,
         )
     except tutor_service.TutorNotFound as exc:
         raise HTTPException(status_code=404, detail="Answer not found.") from exc
+    if media and not await can_use_media(
+        session, media, course_id=media.course_id, student_sub=identity.sub
+    ):
+        raise HTTPException(status_code=404, detail="Answer not found.")
     text = speakable(message.content)
     await session.commit()  # release the connection before the slow synthesis
     try:

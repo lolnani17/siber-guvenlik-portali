@@ -1,9 +1,9 @@
 """The professor's cloned voice behind the TextToSpeech port.
 
-No engine is chosen yet (ElevenLabs, XTTS, F5-TTS... is a cost, licence and KVKK decision).
-An engine only has to implement VoiceCloneEngine and be registered in ENGINES; consent,
-labelling and the routes stay as they are. Until then VOICE_TTS_PROVIDER=clone refuses to
-start the voice, and the generic Piper voice remains the only one.
+Choosing an engine is a cost, licence and KVKK decision. Developer A chose XTTS-v2 on
+2026-12-06 (local GPU, Turkish, non-commercial licence): app/voice/xtts.py. Another engine only
+has to implement VoiceCloneEngine and be registered in ENGINES; consent, labelling and the
+routes stay as they are. An unknown engine name keeps the cloned voice off.
 """
 
 from collections.abc import Callable
@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from app.voice.consent import TUTOR_ANSWERS, require_consent
+from app.voice.consent import ConsentMissing, TUTOR_ANSWERS, require_consent
 from app.voice.ports import SpeechAudio, VoiceUnavailable
 
 
@@ -21,8 +21,15 @@ class VoiceCloneEngine(Protocol):
     async def synthesize(self, text: str) -> SpeechAudio: ...
 
 
-# name -> factory(settings_dict). Empty until an engine is chosen.
-ENGINES: dict[str, Callable[[dict[str, str | None]], VoiceCloneEngine]] = {}
+def _xtts(options: dict[str, str | None]) -> VoiceCloneEngine:
+    # Imported on use, so the default install never loads the engine module.
+    from app.voice.xtts import build_xtts
+
+    return build_xtts(options)
+
+
+# name -> factory(settings_dict).
+ENGINES: dict[str, Callable[[dict[str, str | None]], VoiceCloneEngine]] = {"xtts": _xtts}
 
 
 def voice_label(speaker: str) -> str:
@@ -42,11 +49,17 @@ class ClonedVoiceTTS:
         self._today = today
         # Fails closed at start-up: without valid consent the voice is not offered at all.
         consent = require_consent(consent_file, TUTOR_ANSWERS, today())
+        self.media_identity = consent.media_identity
         self.voice_label = voice_label(consent.speaker)
+
+    def check_current_consent(self) -> None:
+        consent = require_consent(self._consent_file, TUTOR_ANSWERS, self._today())
+        if consent.media_identity != self.media_identity:
+            raise ConsentMissing("The approved voice identity changed; reload authorized assets.")
 
     async def synthesize(self, text: str) -> SpeechAudio:
         # Checked on every answer, so a withdrawal written to the record stops it at once.
-        require_consent(self._consent_file, TUTOR_ANSWERS, self._today())
+        self.check_current_consent()
         return await self._engine.synthesize(text)
 
 
@@ -59,4 +72,6 @@ def build_cloned_voice(
         raise VoiceUnavailable(
             f"No voice clone engine {engine_name!r} is available; choose and register one."
         )
-    return ClonedVoiceTTS(ENGINES[engine_name](options), Path(consent_file))
+    path = Path(consent_file)
+    require_consent(path, TUTOR_ANSWERS)
+    return ClonedVoiceTTS(ENGINES[engine_name](options), path)

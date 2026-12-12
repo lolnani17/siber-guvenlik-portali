@@ -23,7 +23,7 @@ OS_ESSENTIALS = (
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM",
     # Windows: Python and npm do not start without these.
     "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA",
-    "LOCALAPPDATA", "PROGRAMDATA",
+    "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
 )
 KEYCLOAK_SEED_KEYS = (
     "OIDC_ISSUER_URL",

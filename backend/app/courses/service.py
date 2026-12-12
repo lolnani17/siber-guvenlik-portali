@@ -292,6 +292,22 @@ async def list_course_students(
     return result.all(), count
 
 
+async def has_enrolled_student_in_owned_course(
+    session: AsyncSession, *, course_id: UUID, owner_user_id: UUID, student_sub: str
+) -> bool:
+    enrolled = await session.scalar(
+        select(Course.id)
+        .join(Enrollment, Enrollment.course_id == Course.id)
+        .join(User, User.id == Enrollment.user_id)
+        .where(
+            Course.id == course_id,
+            Course.owner_user_id == owner_user_id,
+            User.keycloak_sub == student_sub,
+        )
+    )
+    return enrolled is not None
+
+
 async def get_teacher_owned_course(
     session: AsyncSession, *, course_id: UUID, owner_user_id: UUID
 ) -> Course:
