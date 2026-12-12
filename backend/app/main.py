@@ -1,6 +1,8 @@
 import re
 from contextlib import asynccontextmanager
 
+import structlog
+
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -13,6 +15,8 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.db.session import engine
+
+logger = structlog.get_logger(__name__)
 
 
 @asynccontextmanager
@@ -37,6 +41,17 @@ def create_app() -> FastAPI:
         application.state.speech_to_text = FasterWhisperSTT(
             settings.voice_whisper_model, settings.voice_max_seconds
         )
+    if settings.voice_tts_provider == "clone":
+        from app.voice.clone import build_cloned_voice
+        from app.voice.ports import VoiceUnavailable
+
+        try:
+            application.state.text_to_speech = build_cloned_voice(
+                settings.voice_clone_engine, settings.voice_clone_consent_file, {}
+            )
+        except VoiceUnavailable as exc:
+            # No consent or no engine: offer no voice at all rather than start without it.
+            logger.warning("voice_clone_disabled", reason=str(exc))
     if settings.voice_tts_provider == "piper":
         from app.voice.local import PiperTTS
 
