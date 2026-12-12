@@ -62,10 +62,13 @@ def create_app() -> FastAPI:
     @application.exception_handler(StarletteHTTPException)
     async def tutor_http_error(request: Request, exc: StarletteHTTPException):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress)(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|assignments(?:/|$)|assignment-submissions(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress|assignments)(?:/|$))",
             request.url.path,
         ):
-            problem_domain = "progress" if "/progress/" in request.url.path else "quiz"
+            problem_domain = (
+                "assignment" if "/assignment" in request.url.path
+                else "progress" if "/progress/" in request.url.path else "quiz"
+            )
             codes = {
                 401: "unauthorized",
                 403: "insufficient_role",
@@ -113,15 +116,18 @@ def create_app() -> FastAPI:
     @application.exception_handler(RequestValidationError)
     async def tutor_validation_error(request: Request, exc: RequestValidationError):
         if re.match(
-            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress)(?:/|$))",
+            r"^/api/v1/(?:quizzes(?:/|$)|quiz-attempts(?:/|$)|assignments(?:/|$)|assignment-submissions(?:/|$)|courses/[^/]+/(?:quizzes|practice-quizzes|progress|assignments)(?:/|$))",
             request.url.path,
         ):
-            problem_domain = "progress" if "/progress/" in request.url.path else "quiz"
+            problem_domain = (
+                "assignment" if "/assignment" in request.url.path
+                else "progress" if "/progress/" in request.url.path else "quiz"
+            )
             content = {
                 "type": f"urn:portal:{problem_domain}:error:validation_error",
                 "title": "Validation Error",
                 "status": 422,
-                "detail": "The request does not match the Quiz API contract.",
+                "detail": "The request does not match the Assignment API contract." if problem_domain == "assignment" else "The request does not match the Quiz API contract.",
                 "code": "validation_error",
                 "instance": request.url.path,
             }

@@ -34,6 +34,9 @@ Girişten sonra rol yönlendirir: `teacher`/`admin` → `/hoca`, diğerleri → 
 | AI Tutor (Soru sor / Konu anlat / Alıştırma) | `/ders/[id]/tutor` (`/ders/[id]` buraya yönlenir) | `GET /courses/{id}`, `GET/POST /tutor/conversations`, `GET/POST .../messages` |
 | Derslerim (hoca) | `/hoca`; ders oluşturma dahil | `GET /courses/managed`, `POST /courses` |
 | Öğrenciler (hoca) | `/hoca/[id]/ogrenciler` (`/hoca/[id]` buraya yönlenir); portal kullanıcı ID'si (UUID) ile ekleme, onaylı çıkarma | `GET/POST/DELETE /courses/{id}/enrollments` |
+| Ödevler (hoca) | `/hoca/[id]/odevler`; ödev oluşturma, rubrik, taslağı düzenleme, yayımlama | `GET/POST /courses/{id}/assignments`, `PATCH .../{aid}`, `POST .../{aid}/publish` |
+| Ödev kontrolü (hoca) | `/hoca/[id]/odevler/[aid]`; öğrenci listesi, teslim metni, rubrikle taslak puan, onay | `GET .../{aid}/submissions`, `PUT /assignment-submissions/{sid}/grade`, `POST .../grade/approve` |
+| Ödevler (öğrenci) | `/ders/[id]/odevler`; metin teslimi, son tarihe ve puanlamaya kadar güncelleme, onaylı not | `GET /courses/{id}/assignments`, `PUT/GET /assignments/{aid}/submissions/me` |
 
 ## Tutor sözleşmesine uyum (`docs/contracts/tutor.md`)
 

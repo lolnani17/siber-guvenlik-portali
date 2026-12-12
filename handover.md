@@ -708,6 +708,12 @@ Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
 
 **Bu handover PR'sinin kapsamı:** Yalnızca `handover.md`; uygulama/API, migration, test, servis, veritabanı veya sözleşme durumu değişikliği yoktur. Bu kayıt için yeni test çalıştırılmadı; doğrulama PR merge durumları, güncel main ve daha önce yürütülen izole browser/API E2E gözlemlerine dayanır.
 
+### Handoff — 2026-12-12 / Developer B — #52 nihai not onayı
+
+- `POST /api/v1/assignment-submissions/{id}/grade/approve` yalnızca ders sahibi öğretmene açık. Yalnız admin rolü 403 alır. Başka dersin admin ve öğretmen rolüne sahip kullanıcısı 404 alır.
+- Değişen dosyalar: `backend/app/assignments/service.py`, `backend/tests/test_assignments.py`, `docs/contracts/assignments.md` ve bu kayıt. Yeni migration, bağımlılık veya API alanı yok. Sözleşme taslak statüsünde.
+- Backend: 213 geçti, 136 atlandı. Admin-only regresyonu geçti. Sahiplik ve not görünürlüğü için PostgreSQL entegrasyon senaryosu izole DB bekliyor. Alembic tek head `0007_assignments`. PR CI bu yerel düzeltmeyi henüz içermiyor.
+
 ## NEXT OWNER — DEVELOPER A
 
 ### M3 — Assignments & Grading
@@ -721,3 +727,16 @@ Developer A, M3 ödev ve değerlendirme milestone'unun koordinasyonunu üstlenir
 - İsteğe bağlı AI puanlama önerileri yalnız ayrı ve onaylı sonraki kapsamda.
 
 AI tarafından oluşturulan bir puan hiçbir koşulda öğretmen onayı olmadan nihai nota dönüşmemelidir. Başlamadan önce `docs/contracts/assignments.md`, `docs/contracts/progress.md`, `docs/decisions.md` ve mevcut auth/course, Quiz ve Progress modelleri incelenmelidir. API ve UI sözleşmeleri Developer C ile koordine edilmeli; **PROPOSED — NOT APPROVED** sözleşmeler ekip kararı olmadan `APPROVED` yapılmamalıdır. Bu devir, M3'ü uygulamaz ve tek başına yeni ürün/sözleşme kararlarını onaylamaz.
+
+
+### Handoff — 2026-12-06 / Developer A — M3 ödevler ve hoca onaylı rubrik puanlama
+- Branch: `feature/assignments-m3`, güncel `main` (`0b03f0f`) üzerinden. Kapsam (Developer A kararı): tam akış, AI puan önerisi yok.
+- Backend (yeni `backend/app/assignments/`: `models.py`, `schemas.py`, `service.py`, `router.py`): hoca ödev oluşturur, taslağı düzenler, yayımlar; öğrenci metin teslim eder; hoca rubrikle taslak puan verir (`pending_approval`) ve onaylar (`approved`). Puan onaylanmadan öğrenciye görünmez, onaydan sonra değişmez. Hiçbir puan AI'dan gelmez.
+- Migration: `0007_assignments` (`d541d1a75f90` üzerine): `assignments`, `assignment_submissions` tabloları. İzole PostgreSQL'de upgrade → downgrade → upgrade ve `alembic check` temiz, tek head.
+- Uçlar (`/api/v1`): `POST/GET /courses/{cid}/assignments`, `GET/PATCH /courses/{cid}/assignments/{aid}`, `POST .../{aid}/publish`, `PUT/GET /assignments/{aid}/submissions/me`, `GET /courses/{cid}/assignments/{aid}/submissions`, `PUT /assignment-submissions/{sid}/grade`, `POST .../grade/approve`. Hatalar `application/problem+json`, `urn:portal:assignment:error:<code>`. Ayrıntı ve seçilen kurallar: `docs/contracts/assignments.md` §2a.
+- Seçilen kurallar (öneri, ekip değiştirebilir; `docs/decisions.md` K24): metin ≤ 20.000 karakter; son tarihten sonra teslim yok; öğrenci puanlama başlayana kadar güncelleyebilir; yayımlanan ödev ve rubrik değişmez; puanlar tam sayı.
+- Frontend: hoca `Ödevler` sekmesi (`/hoca/[id]/odevler`, ödev kontrol ekranı `/hoca/[id]/odevler/[aid]`), öğrenci `Ödevler` sekmesi (`/ders/[id]/odevler`). Yeni: `frontend/lib/assignments.ts`, `frontend/components/{teacher-assignments,assignment-grading,student-assignments}.tsx` ve testleri; iki layout'a birer sekme satırı.
+- Paylaşılan dosyalar (B için işaretli, küçük): `backend/app/api/router.py` (router kaydı), `backend/app/main.py` (problem+json deseni ödev yollarını da kapsıyor; quiz/progress davranışı değişmedi), `backend/migrations/env.py` (model importu), `docs/contracts/assignments.md` (§2a eklendi, durum hâlâ PROPOSED). C'nin alanı: frontend ekranları ve iki layout sekmesi, C'nin onayı gerekli.
+- Doğrulama: izole PostgreSQL'de tam backend `348 passed, 0 skipped` (yeni `tests/test_assignments.py` 10 test: taslak gizliliği, başka hoca 404, tekrar gönderim, kilit, son tarih, onaysız puanın gizliliği, onay sonrası donma, sayılar). Frontend: lint, `tsc`, `vitest` 149/149 (38 yeni), `npm run build` temiz.
+- Denenmedi: gerçek Keycloak oturumuyla tarayıcıda uçtan uca akış; frontend testleri API'yi taklit eder.
+- Bekleyen: A-B-C sözleşme onayı (kurallar ve alan şekilleri), C'nin ekran incelemesi, tarayıcı denemesi. Sonraki adım olarak ayrı PR: isteğe bağlı AI puan önerisi (A-B onayıyla) ve ilerleme panosuna ödev notları.
