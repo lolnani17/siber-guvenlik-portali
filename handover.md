@@ -522,6 +522,14 @@ Bu blok, A ve B'nin Codex/Claude agent'ları için yazıldı. Bu kayıt PR #26 m
 - Değiştirilen B kapsamı: `scripts/demo.sh`, `backend/scripts/demo_preflight.py`, `backend/tests/test_demo_preflight.py`, `.gitignore`, `docs/decisions.md`, bu kayıtla `handover.md`.
 - Doğrulama: demo/preflight/seeder odaklı testler `33 passed, 1 skipped` (tek skip izole `COURSE_TEST_DATABASE_URL` isteyen seeder entegrasyon testi). Tam backend `164 passed, 97 skipped, 3 failed`; DB gerektiren testler izole DB sağlanmadığı için atlandı. Üç mevcut `demo_env` testi Windows PATH/Unix yol/symlink ortam varsayımları nedeniyle başarısız; bu dosyalar bu değişiklikte düzenlenmedi. `bash -n scripts/demo.sh`, `compileall` ve `git diff --check` başarılı. Geliştirme DB'si, Keycloak ve Docker volume'ları kullanılmadı; `demo.sh`, migration ve seeder çalıştırılmadı.
 - Bekleyen: Linux CI'da yeni branch doğrulanmalı. Bu branch yalnız PR #32 tabanına PR olarak açılmalı; `main`'e doğrudan merge edilmemeli.
+### Handoff — 2026-11-08 / Developer A — Ses klonuna hazırlık (motor seçilmedi)
+- Branch: `feature/voice-clone-ready`, `feature/voice-backend` (#31) üzerine; #31'e bağlı.
+- Eklenen: `backend/app/voice/consent.py` (yazılı rıza kaydı, her cevapta yeniden okunur), `backend/app/voice/clone.py` (`VoiceCloneEngine` arayüzü, `ClonedVoiceTTS`, motor kaydı boş), `backend/scripts/voice_dataset.py` (kayıt kalite kontrolü + eğitim seti), `docs/voice-clone.md` (kayıtlar gelince adım adım), testler.
+- Değişen: `backend/app/core/config.py` (`voice_clone_engine`, `voice_clone_consent_file`), `backend/app/main.py` (`clone` sağlayıcısı; rıza ya da motor yoksa ses hiç açılmaz), `.env.example`, `.gitignore` (`voice-data/`), `docs/decisions.md` (K22).
+- API ve sözleşme değişmedi; `voice_label` artık klon seste rıza kaydındaki adı taşır.
+- Doğrulama: tam backend paketi `272 passed`; kayıt aracı gerçek Piper sesi ve gerçek Whisper ile denendi (2 klip, metin + WAV). Hoca'nın kaydıyla denenmedi; eşikler ilk kayıtlarda ayarlanabilir.
+- Bekleyen (insan kararı): yazılı rıza, kayıtlar, motor seçimi (ücret/lisans/KVKK).
+- 2026-12-06 ek: güncel `main` (`2197848`; #34 geri bildirim, #44/#45 quiz dahil) birleştirildi. Çakışmalar yalnız `docs/decisions.md` (K21 geri bildirim + K22 ses klonu birlikte) ve `handover.md` (iki taraf korundu). Kod çakışması yok, davranış değişmedi. İzole PostgreSQL'de tam backend `332 passed, 0 skipped`; `0005` ↔ head downgrade → upgrade ve `alembic check` temiz, tek head (`d541d1a75f90`). Frontend `main` ile birebir aynı.
 
 ### Handoff — 2026-11-08 / Developer A — Gemini anahtarı bağlantı kontrolü, `demo_env` Windows uyumu
 - Branch: `feature/llm-key-check`, güncel `main` tabanlı.
