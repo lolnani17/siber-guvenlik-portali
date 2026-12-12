@@ -98,6 +98,19 @@ def test_routes_need_a_token_and_the_right_role():
     assert grade.status_code == 422  # an empty grade is refused before any lookup
 
 
+def test_admin_without_teacher_role_cannot_approve():
+    admin = CurrentUser(sub="assign-admin", roles=frozenset({"admin"}))
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[current_user] = lambda: admin
+    try:
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/assignment-submissions/{uuid4()}/grade/approve")
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+    assert response.status_code == 403
+
+
 # --- PostgreSQL integration ------------------------------------------------------------------
 
 
@@ -172,6 +185,10 @@ def scenario(assignment_database):
     identities = {
         key: CurrentUser(sub=subs[key], roles=frozenset({roles.get(key, "student")})) for key in keys
     }
+
+    identities["other_teacher_admin"] = CurrentUser(
+        sub=subs["other_teacher"], roles=frozenset({"teacher", "admin"})
+    )
 
     @contextmanager
     def api_as(key):
@@ -333,6 +350,11 @@ def test_grade_is_hidden_until_the_teacher_approves_it_and_then_frozen(scenario)
         assert other.get(roster_path).status_code == 404
     with s.api_as("student") as student:
         assert student.get(roster_path).status_code == 403
+
+    with s.api_as("other_teacher_admin") as other:
+        assert other.post(f"/api/v1/assignment-submissions/{submission_id}/grade/approve").status_code == 404
+    with s.api_as("student") as student:
+        assert student.get(f"/api/v1/assignments/{assignment_id}/submissions/me").json()["grade"] is None
 
     with s.api_as("teacher") as teacher:
         approved = teacher.post(f"/api/v1/assignment-submissions/{submission_id}/grade/approve")

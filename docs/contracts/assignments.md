@@ -22,7 +22,7 @@
 | `GET /assignments/{assignment_id}/submissions/me` | Enrolled student | Own submission and released grade only; `200` |
 | `GET /courses/{course_id}/assignments/{assignment_id}/submissions` | Owning teacher/admin | Course roster submissions; `200` |
 | `PUT /assignment-submissions/{submission_id}/grade` | Owning teacher/admin | Save a provisional rubric grade; `200` |
-| `POST /assignment-submissions/{submission_id}/grade/approve` | Owning teacher/admin | Approve/release final grade; `200` |
+| `POST /assignment-submissions/{submission_id}/grade/approve` | Owning teacher only | Approve/release final grade; `200` |
 | `POST /assignment-submissions/{submission_id}/ai-grade-suggestion` | Owning teacher/admin, if later approved | Optional non-final suggestion; disabled until A/B approval |
 
 Assignment create request:

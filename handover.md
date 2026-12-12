@@ -700,6 +700,12 @@ Gemini bağlantısı hazır; her geliştirici kendi makinesinde bağlamalı:
 
 **Bu handover PR'sinin kapsamı:** Yalnızca `handover.md`; uygulama/API, migration, test, servis, veritabanı veya sözleşme durumu değişikliği yoktur. Bu kayıt için yeni test çalıştırılmadı; doğrulama PR merge durumları, güncel main ve daha önce yürütülen izole browser/API E2E gözlemlerine dayanır.
 
+### Handoff — 2026-12-12 / Developer B — #52 nihai not onayı
+
+- `POST /api/v1/assignment-submissions/{id}/grade/approve` yalnızca ders sahibi öğretmene açık. Yalnız admin rolü 403 alır. Başka dersin admin ve öğretmen rolüne sahip kullanıcısı 404 alır.
+- Değişen dosyalar: `backend/app/assignments/service.py`, `backend/tests/test_assignments.py`, `docs/contracts/assignments.md` ve bu kayıt. Yeni migration, bağımlılık veya API alanı yok. Sözleşme taslak statüsünde.
+- Backend: 213 geçti, 136 atlandı. Admin-only regresyonu geçti. Sahiplik ve not görünürlüğü için PostgreSQL entegrasyon senaryosu izole DB bekliyor. Alembic tek head `0007_assignments`. PR CI bu yerel düzeltmeyi henüz içermiyor.
+
 ## NEXT OWNER — DEVELOPER A
 
 ### M3 — Assignments & Grading

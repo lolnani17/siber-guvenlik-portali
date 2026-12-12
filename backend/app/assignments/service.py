@@ -451,9 +451,10 @@ async def roster(
 
 
 async def _owned_submission(
-    session: AsyncSession, submission_id: UUID, identity: CurrentUser
+    session: AsyncSession, submission_id: UUID, identity: CurrentUser, *, owner_teacher_only: bool = False
 ) -> tuple[AssignmentSubmission, Assignment, UUID]:
-    if not _is_manager(identity):
+    allowed = "teacher" in identity.roles if owner_teacher_only else _is_manager(identity)
+    if not allowed:
         raise AssignmentForbidden
     user_id = await _user_id(session, identity)
     row = (
@@ -465,7 +466,12 @@ async def _owned_submission(
             .with_for_update(of=AssignmentSubmission)
         )
     ).one_or_none()
-    if row is None or not _owns(row[2], identity, user_id):
+    if row is None:
+        raise AssignmentNotFound
+    owns_submission = (
+        row[2].owner_user_id == user_id if owner_teacher_only else _owns(row[2], identity, user_id)
+    )
+    if not owns_submission:
         raise AssignmentNotFound
     return row[0], row[1], user_id
 
@@ -515,7 +521,9 @@ async def grade_submission(
 
 
 async def approve_grade(session: AsyncSession, *, submission_id: UUID, identity: CurrentUser) -> RosterItem:
-    submission, assignment, user_id = await _owned_submission(session, submission_id, identity)
+    submission, assignment, user_id = await _owned_submission(
+        session, submission_id, identity, owner_teacher_only=True
+    )
     if submission.status == "submitted":
         raise AssignmentConflict("Save a rubric grade before approving it.", code="grade_missing")
     if submission.status == "pending_approval":  # approving again is a no-op
