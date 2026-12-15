@@ -260,3 +260,120 @@ def test_invalid_question_shape_or_source_still_fails_closed(monkeypatch, mutati
     assert events[0][1]["stage"] == expected_stage
     assert str(document_id) not in repr(events)
     assert str(chunk_id) not in repr(events)
+
+
+def test_empty_questions_list_raises_insufficient_evidence_not_value_error(monkeypatch):
+    from app.quizzes.practice import InsufficientGeneratedEvidence
+
+    events = []
+    monkeypatch.setattr(
+        "app.quizzes.practice.logger.warning",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    _, _, chunks, actual = _context()
+
+    with pytest.raises(InsufficientGeneratedEvidence):
+        _validate(json.dumps({"questions": []}), chunks, actual)
+
+    assert events[0] == (
+        "practice_quiz_validation_failed",
+        {
+            "stage": "question_count",
+            "category": "insufficient_evidence",
+            "expected_count": 5,
+            "actual_count": 0,
+        },
+    )
+
+
+def test_example_envs_pin_quiz_max_output_tokens_without_changing_tutor_default():
+    from pathlib import Path
+    from dotenv import dotenv_values
+    from app.core.config import Settings
+
+    repo_root = Path(__file__).resolve().parents[2]
+    for filename in (".env.example", "demo.env.example"):
+        values = dotenv_values(repo_root / filename)
+        assert values.get("QUIZ_MAX_OUTPUT_TOKENS") == "3000", f"{filename} missing QUIZ_MAX_OUTPUT_TOKENS=3000"
+        assert values.get("LLM_MAX_OUTPUT_TOKENS") is None, f"{filename} should not raise Tutor's LLM_MAX_OUTPUT_TOKENS"
+
+    settings = Settings(_env_file=None, quiz_max_output_tokens=3000)
+    assert settings.quiz_max_output_tokens == 3000
+    assert settings.llm_max_output_tokens == 1200
+
+
+@pytest.mark.anyio
+async def test_generate_practice_quiz_maps_empty_questions_to_422_and_applies_quiz_token_budget(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.auth.schemas import CurrentUser
+    from app.core.config import Settings
+    from app.quizzes import practice
+    from app.quizzes.schemas import PracticeQuizGenerateRequest
+
+    course_id = uuid4()
+    document_id, chunk_id, _, actual = _context()
+    long_content = actual[chunk_id]["content"] * 10
+    chunks = [SimpleNamespace(document_id=document_id, chunk_id=chunk_id, content=long_content, similarity=0.8)]
+    reservation_id = uuid4()
+    captured = {}
+
+    class _FakeExecResult:
+        def all(self):
+            return [(chunk_id, document_id, long_content, 1, "Ders Notu")]
+
+    class _FakeSession:
+        def add(self, obj):
+            if getattr(obj, "id", None) is None:
+                obj.id = reservation_id
+
+        async def commit(self):
+            return None
+
+        async def execute(self, *_args, **_kwargs):
+            return _FakeExecResult()
+
+        async def rollback(self):
+            return None
+
+    async def fake_fail(_session, _res_id, *, state, code, status, detail, retry_after=None):
+        captured["fail"] = {"state": state, "code": code, "status": status, "retry_after": retry_after}
+        raise practice.PracticeQuizGenerationError(status, code, detail, retryable=(state == "retryable"), retry_after=retry_after)
+
+    async def fake_complete(_messages, *, task, settings, **_kwargs):
+        captured["task"] = task
+        captured["llm_max_output_tokens"] = settings.llm_max_output_tokens
+        return SimpleNamespace(text='{"questions": []}', model="gemini/gemini-3.5-flash", finish_reason="stop")
+
+    monkeypatch.setattr(practice, "_student_id", AsyncMock(return_value=uuid4()))
+    monkeypatch.setattr(practice, "_existing_request", AsyncMock(return_value=(None, False)))
+    monkeypatch.setattr(practice.content_service, "search", AsyncMock(return_value=chunks))
+    monkeypatch.setattr(practice.gateway, "complete", fake_complete)
+    monkeypatch.setattr(practice, "_fail", fake_fail)
+
+    settings = Settings(_env_file=None, quiz_max_output_tokens=3000, llm_max_output_tokens=1200)
+    payload = PracticeQuizGenerateRequest(
+        client_request_id=uuid4(), topic="SQL Injection", difficulty="easy", question_count=5
+    )
+
+    with pytest.raises(practice.PracticeQuizGenerationError) as exc_info:
+        await practice.generate_practice_quiz(
+            _FakeSession(),
+            course_id=course_id,
+            payload=payload,
+            identity=CurrentUser(sub="student-sub", roles=frozenset({"student"})),
+            settings=settings,
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "insufficient_course_material"
+    assert exc_info.value.retryable is False
+    assert captured["fail"] == {
+        "state": "terminal",
+        "code": "insufficient_course_material",
+        "status": 422,
+        "retry_after": None,
+    }
+    assert captured["llm_max_output_tokens"] == 3000
+    assert settings.llm_max_output_tokens == 1200
