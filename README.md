@@ -74,7 +74,7 @@ API `http://127.0.0.1:8000` adresinde açılır. Sağlık uçları:
 - Realm: `siber-portal`
 - Portal DB'sinden bağımsız Keycloak veritabanı: `KEYCLOAK_DB_NAME` (varsayılan `keycloak`), sahibi `KEYCLOAK_DB_USER`.
 - PostgreSQL `postgres_data` volume'u korunur. `keycloak-db-setup` servisi her `up` sırasında eksik Keycloak rolü/veritabanını idempotent biçimde hazırlar; mevcut portal veritabanına dokunmaz. Compose dosyasını değiştirdikten sonra `docker compose --env-file .env -f infra/docker-compose.yml up -d` yeterlidir.
-- Keycloak imajı `quay.io/keycloak/keycloak:26.3.3` sürümüne sabitlenmiştir ve `start-dev` ile yalnızca yerel geliştirme içindir.
+- Keycloak imajı `quay.io/keycloak/keycloak:26.3.3` sürümüne sabitlenmiştir ve `start-dev` + `KC_HTTP_ENABLED=true` ayarları ile **yalnızca yerel loopback geliştirme içindir**; `infra/docker-compose.yml`, `backend/app/core/config.py` ve `backend/alembic.ini` içindeki `*_dev_password` varsayılanları da yalnızca yerel geliştirme amaçlıdır. Üretim/internete açık dağıtımlarda Keycloak üretim modu (`start`), zorunlu TLS/HTTPS ve benzersiz ortam parolaları kullanılmalıdır.
 
 Realm kaynağı [`infra/keycloak/realm-siber-portal.json`](infra/keycloak/realm-siber-portal.json) dosyasıdır. Keycloak bu dosyayı realm henüz yokken başlangıçta içe aktarır. Keycloak var olan bir `siber-portal` realm'ini otomatik olarak dosyayla birleştirmez; realm ayarlarında elle yapılan değişiklikler korunur. Temiz kurulumda yalnızca Keycloak'a ait DB'yi yedekleyip sıfırlayarak realm'i yeniden import edin. Portal DB'sini veya Compose volume'unu silmeyin ve `docker compose down -v` kullanmayın.
 

@@ -54,7 +54,7 @@ dosyada yalnız adlarıyla anılır; içerikleri Git'e girmez (`twin-data/`, `vo
 | Docker Desktop | 29.10.1 (Desktop 4.101.0) | Kuruldu |
 | WSL 2 | `wsl --install --no-distribution` | Kuruldu; yeniden başlatma gerekli |
 
-**Adım 3 — repo.** `C:\proje\siber-guvenlik-portali` klonlandı, `feature/twin-avatar`'a geçildi.
+**Adım 3 — repo.** Yerel çalışma dizinine (`<repo-dizini>`) klonlandı, `feature/twin-avatar`'a geçildi.
 En üst commit `a61cc4d feat(twin): the professor's talking avatar ...`, çalışma ağacı temiz.
 
 **Adım 4 — özel dosyalar.** Dosyalar USB yerine Developer A'nın doğrudan bu makineye verdiği
@@ -65,7 +65,7 @@ kopyalardan alındı.
 - Hoca'nın bir ses kaydı (WhatsApp sesli mesajı, ~250 KB) → `voice-data/kayitlar/`. Avatar için
   gerekmez (avatar sesi Piper'ın genel Türkçe sesiyle üretir); ses klonu için tek kayıt yetmez,
   `docs/voice-clone.md` hedefi ~30 dakikadır. Şimdilik yalnız saklanıyor.
-- 11 ders PDF'i (`CS_26_27_0` … `CS_26_27_10_Software_Security`) repo **dışında** duruyor;
+- 11 ders PDF'i (`<ders-pdf-dosyalari>`) repo **dışında** duruyor;
   11.4. adımda `scripts/ingest_pdf.py` ile oradan yüklenecek.
 - `git status --ignored`: `twin-data/` ve `voice-data/` yok sayılıyor; Git'e girmiyor.
 - Piper Türkçe modeli henüz yok; 8. adımda `piper.download_voices` ile indirilecek.
@@ -177,7 +177,7 @@ Açılış logunda `twin_disabled` yok: rıza, portre ve SadTalker yolları kabu
 
 **İyileştirmeler.**
 
-- Portre: `images.jpg` (385×519, aynı fotoğrafın büyüğü) → GFPGAN ile bir kez 2x netleştirildi
+- Portre: `<portre-kaynak>.jpg` (385×519, aynı fotoğrafın büyüğü) → GFPGAN ile bir kez 2x netleştirildi
   (`twin-data/portre-gfpgan-2x.jpg`). Video süresi değişmedi (55 sn), görüntü belirgin biçimde
   net. Eski portreler `twin-data/` içinde yedekte.
 - `--batch_size` 8: 69 sn, 16: 128 sn (VRAM 7,3-7,9 GB'a çıkıp yavaşlıyor); varsayılan 2 en iyisi.
@@ -202,7 +202,7 @@ Yeni kodla: backend **362 passed** (izole test DB ile, atlanan yok), frontend **
   zinciriyle (PiperTTS → SadTalker, netleştirilmiş portre, crop, enhancer yok) 129 sn'de üretildi
   (Piper'ın ilk yüklenmesi dahil); video 18,2 sn, H.264 + AAC, ortalama -17,4 dB.
 - Bu video sunumda canlı üretim uzarsa gösterilmek üzere makinede saklanıyor (Git dışında).
-- Tek komutla başlatma betiği makinede (`C:\twin\portali-baslat.ps1`, Git dışında): Docker'ı
+- Tek komutla başlatma betiği yerel makinede (`<yerel-baslatma-betigi>.ps1`, Git dışında): Docker'ı
   gerekirse açar, Keycloak'ı bekler, Ollama'yı, backend'i (8000) ve frontend'i (3000) ayrı
   pencerelerde başlatır, ikisi de hazır olunca tarayıcıyı açar.
 - `scripts/check_llm.py`: anahtar ayarlı; `flash-lite` ve `gemma3:4b` çalışıyor,
@@ -226,7 +226,7 @@ değil Hoca'nın sesiyle konuşmasını istedi; motor olarak XTTS-v2 (yerel) se�
 
 - `C:\twin\xtts` (Python 3.11, torch 2.5.1 cu121, coqui-tts 0.25.3). Kurulumda `spacy`'nin
   istediği `click` eksik kaldı, ayrıca kuruldu. Model ~1,8 GB, `%LOCALAPPDATA%\tts` altında.
-- Referans: `voice-data/kayitlar/hoca-ornek-01.ogg` (98 sn) → mono 22 kHz, sessizlik kırpılmış,
+- Referans: `voice-data/kayitlar/<referans-ses>.ogg` (98 sn) → mono 22 kHz, sessizlik kırpılmış,
   ses seviyesi dengelenmiş `voice-data/referans/hoca.wav` (96 sn). Whisper: tek konuşmacı,
   akıcı Türkçe.
 - Deneme: 8,9 sn ses 4,2 sn'de (yüklü modelle). Whisper ile anlaşılırlık iyi; bir teknik

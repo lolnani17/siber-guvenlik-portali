@@ -17,3 +17,8 @@ dist/
 backend/models/
 voice-data/
 twin-data/
+final_e2e_report.md
+release_security_audit.md
+security_*_report.md
+chapter_technical_audit.md
+*.docx
