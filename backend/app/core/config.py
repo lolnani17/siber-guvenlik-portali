@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Defaults follow docs/decisions.md (K1, K2, K10) so a missing .env key does not
     # silently switch provider, embedding space or refusal threshold.
     llm_tutor_model: str = "gemini/gemini-3.5-flash"
+    # Optional dedicated quiz model; when unset, practice quizzes use the tutor model.
+    llm_quiz_model: str | None = None
     # Dedicated, explicitly approved local provider and model for rubric suggestions.
     llm_grading_provider: str | None = None
     llm_grading_model: str | None = None

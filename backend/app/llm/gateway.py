@@ -5,6 +5,7 @@ Switching provider or moving to a local model is a configuration change only.
 """
 
 import asyncio
+import copy
 import math
 import re
 import socket
@@ -161,6 +162,40 @@ _REFUSED = (
 )
 
 
+def _response_format_for(model: str, response_format: dict) -> dict:
+    """Per-provider spelling of a structured-output request.
+
+    Callers pass the Gemini form (``json_object`` + ``response_schema``). LiteLLM's Ollama
+    adapter ignores ``response_schema`` and sends only ``format=json``, so the model never sees
+    the schema. Ollama enforces a schema only from the ``json_schema`` form.
+    """
+    schema = response_format.get("response_schema")
+    if model.startswith("gemini/") and response_format.get("type") == "json_object" and isinstance(schema, dict):
+        simplified = copy.deepcopy(response_format)
+        def simplify(node: object) -> None:
+            if isinstance(node, dict):
+                if node.get("type") == "array":
+                    node.pop("minItems", None)
+                    node.pop("maxItems", None)
+                properties = node.get("properties", {})
+                for name in ("document_id", "chunk_id"):
+                    if isinstance(properties, dict) and isinstance(properties.get(name), dict):
+                        properties[name].pop("enum", None)
+                for value in node.values():
+                    simplify(value)
+            elif isinstance(node, list):
+                for value in node:
+                    simplify(value)
+        simplify(simplified["response_schema"])
+        return simplified
+    if model.startswith("ollama") and response_format.get("type") == "json_object" and isinstance(schema, dict):
+        return {
+            "type": "json_schema",
+            "json_schema": {"name": "structured_output", "strict": True, "schema": schema},
+        }
+    return response_format
+
+
 def _exception_chain(exc: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -226,7 +261,7 @@ async def complete(
             options["timeout"] = min(options["timeout"], remaining)
         if response_format is not None:
             # Callers opt in per request; Tutor and other existing callers are unchanged.
-            options["response_format"] = response_format
+            options["response_format"] = _response_format_for(model, response_format)
         attempt_started = time.perf_counter()
         attempt_started_at = datetime.now(UTC).isoformat(timespec="milliseconds")
         applied_timeout = options["timeout"]

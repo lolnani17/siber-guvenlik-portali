@@ -134,6 +134,68 @@ async def test_complete_forwards_opt_in_response_format_and_finish_reason(monkey
     assert result.finish_reason == "stop"
 
 
+_QUIZ_SCHEMA = {
+    "type": "object",
+    "properties": {"questions": {"type": "array", "items": {"type": "object"}}},
+    "required": ["questions"],
+}
+
+
+@pytest.mark.anyio
+async def test_ollama_gets_json_schema_while_gemini_keeps_response_schema(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        llm_tutor_model="gemini/gemini-3.5-flash",
+        llm_api_key="test-only",
+        llm_fallback_models=["ollama_chat/qwen2.5:3b"],
+    )
+    gemini_format = {"type": "json_object", "response_schema": _QUIZ_SCHEMA}
+    seen = {}
+
+    async def acompletion(model, messages, **options):
+        seen[model] = options["response_format"]
+        if model.startswith("gemini"):
+            raise httpx.ConnectError("offline")  # certain failure: falls back to Ollama
+        return _response('{"questions": []}')
+
+    monkeypatch.setattr(gateway.litellm, "acompletion", acompletion)
+    await gateway.complete(
+        [{"role": "user", "content": "x"}], "tutor", settings=settings, response_format=gemini_format
+    )
+
+    assert seen["gemini/gemini-3.5-flash"] == gemini_format
+    assert seen["ollama_chat/qwen2.5:3b"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "structured_output", "strict": True, "schema": _QUIZ_SCHEMA},
+    }
+
+
+def test_response_format_without_schema_is_passed_through_for_ollama():
+    plain = {"type": "json_object"}
+    assert gateway._response_format_for("ollama_chat/qwen2.5:3b", plain) is plain
+    already = {"type": "json_schema", "json_schema": {"name": "x", "schema": {}}}
+    assert gateway._response_format_for("ollama_chat/qwen2.5:3b", already) is already
+
+
+def test_gemini_quiz_schema_simplification_does_not_mutate_original():
+    original = {"type": "json_object", "response_schema": {
+        "type": "array", "minItems": 5, "maxItems": 5,
+        "items": {"type": "object", "properties": {
+            "document_id": {"type": "string", "enum": ["doc"]},
+            "chunk_id": {"type": "string", "enum": ["chunk"]},
+            "difficulty": {"type": "string", "enum": ["easy", "hard"]},
+        }},
+    }}
+    result = gateway._response_format_for("gemini/gemini-3.5-flash", original)
+    schema = result["response_schema"]
+    assert "minItems" not in schema and "maxItems" not in schema
+    assert schema["items"]["properties"]["document_id"] == {"type": "string"}
+    assert schema["items"]["properties"]["chunk_id"] == {"type": "string"}
+    assert schema["items"]["properties"]["difficulty"]["enum"] == ["easy", "hard"]
+    assert original["response_schema"]["minItems"] == 5
+    assert original["response_schema"]["items"]["properties"]["chunk_id"]["enum"] == ["chunk"]
+
+
 @pytest.mark.anyio
 async def test_quiz_timeout_override_reaches_litellm_and_gateway_without_waiting(monkeypatch):
     settings = _two_cloud_models(
