@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # Optional per-model attempt limit for AI practice quiz generation. When unset,
     # quizzes retain the shared LLM_TIMEOUT_SECONDS behavior.
     quiz_generation_timeout_seconds: float | None = Field(default=None, gt=0)
+    # Optional output token budget for AI practice quiz generation. When unset,
+    # quizzes use LLM_MAX_OUTPUT_TOKENS (keeping Tutor's 1200-token budget unchanged).
+    quiz_max_output_tokens: int | None = Field(default=None, ge=1)
     # AI rubric suggestions (M3, optional). Off by default: the student's text is sent to the
     # configured LLM provider, which needs the institution's KVKK approval for a cloud model.
     assignment_ai_suggestions: bool = False

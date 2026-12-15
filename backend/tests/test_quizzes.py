@@ -514,6 +514,7 @@ def test_ai_practice_generation_is_course_scoped_private_and_idempotent(quiz_sce
             _env_file=None,
             llm_total_timeout_seconds=140,
             quiz_generation_timeout_seconds=90,
+            quiz_max_output_tokens=3000,
             llm_tutor_model="ollama_chat/qwen2.5:3b",
             llm_quiz_model="gemini/gemini-3.5-flash",
             llm_api_base="http://127.0.0.1:11434",
@@ -588,6 +589,7 @@ def test_ai_practice_generation_is_course_scoped_private_and_idempotent(quiz_sce
         assert llm_complete.await_args.kwargs["request_timeout_seconds"] == 90
         generation_settings = llm_complete.await_args.kwargs["settings"]
         assert generation_settings.llm_tutor_model == "gemini/gemini-3.5-flash"
+        assert generation_settings.llm_max_output_tokens == 3000
         assert generation_settings.llm_api_base is None
         assert generation_settings.llm_fallback_models == []
         assert content_search.await_args.kwargs["settings"].llm_tutor_model == "ollama_chat/qwen2.5:3b"

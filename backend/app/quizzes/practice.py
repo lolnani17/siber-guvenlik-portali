@@ -111,6 +111,10 @@ def _safe_validation_path(location: tuple[object, ...]) -> tuple[str, int | None
     return ".".join(parts) or "root", question_index
 
 
+class InsufficientGeneratedEvidence(Exception):
+    """The model returned valid JSON with an empty questions list to signal insufficient evidence."""
+
+
 def _validate_generated_response(
     response_text: object,
     *,
@@ -175,6 +179,17 @@ def _validate_generated_response(
         )
         raise ValueError("Generated quiz validation failed.") from None
 
+    if len(generated.questions) == 0:
+        logger.warning(
+            "practice_quiz_validation_failed",
+            stage="question_count",
+            category="insufficient_evidence",
+            expected_count=question_count,
+            actual_count=0,
+        )
+        raise InsufficientGeneratedEvidence(
+            "The model reported insufficient course material to generate this quiz."
+        )
     if len(generated.questions) != question_count:
         reject(
             "question_count", "count_mismatch",
@@ -516,8 +531,13 @@ async def generate_practice_quiz(
         ]
         # Release the embedding/retrieval transaction and its connection before awaiting LLM.
         await session.rollback()
+        quiz_max_tokens = (
+            settings.quiz_max_output_tokens
+            if settings.quiz_max_output_tokens is not None
+            else settings.llm_max_output_tokens
+        )
         quiz_overrides = {
-            "llm_max_output_tokens": max(settings.llm_max_output_tokens, payload.question_count * 300)
+            "llm_max_output_tokens": max(quiz_max_tokens, payload.question_count * 300)
         }
         if settings.llm_quiz_model:
             quiz_overrides.update(
@@ -594,6 +614,15 @@ async def generate_practice_quiz(
         await _fail(
             session, reservation_id, state="terminal", code="provider_unavailable", status=503,
             detail="The provider result cannot be safely retried for this request."
+        )
+    except InsufficientGeneratedEvidence:
+        await _fail(
+            session,
+            reservation_id,
+            state="terminal",
+            code="insufficient_course_material",
+            status=422,
+            detail="The model reported insufficient course material to generate this quiz.",
         )
     except (ValueError, TypeError):
         await _fail(
