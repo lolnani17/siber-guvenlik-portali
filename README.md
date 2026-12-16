@@ -1,12 +1,50 @@
 # Siber Güvenlik Öğrenme Portalı
 
-FastAPI tabanlı modüler monolit prototipidir. Yerel altyapıda portal API'si için PostgreSQL ve kimlik altyapısı için ayrı veritabanı kullanan Keycloak bulunur.
+> **Akademik Araştırma Prototipi (v1.0.0)** — Bu depo, akademik kaynak kodu paylaşımı, atıf ve deneysel yeniden üretilebilirlik amacıyla yayımlanan yerel bir araştırma prototipidir. **Üretim (production) dağıtımı doğrulanmamıştır; internete doğrudan açılmamalıdır.** Güvenlik sınırları ve geçici risk kabulü için [`SECURITY.md`](SECURITY.md) dosyasına bakın.
+
+FastAPI tabanlı modüler monolit backend, Next.js frontend, PostgreSQL + `pgvector` veritabanı ve ayrı veritabanı kullanan Keycloak OIDC kimlik altyapısından oluşur.
+
+## Doğrulanmış v1.0.0 Yapılandırması ve Yetenekler
+
+- **Yerel RAG Tutor & Embedding:** Yerel Ollama üzerinde `qwen2.5:3b` (Tutor LLM) ve `bge-m3` (1024 boyutlu çok dilli embedding) ile ders kapsamına izole (`course_id`) hibrit arama ve kaynaklı yanıt üretimi.
+- **Gemini API ile AI Practice Quiz:** Yapılandırılmış JSON şeması ve 3000 token bütçesiyle (`LLM_MAX_OUTPUT_TOKENS=3000`) ders kaynaklarından çoktan seçmeli alıştırma soruları üretimi.
+  - **Quiz Kaynak Doğrulaması:** Üretilen her soru, getirilen ders parçaları (`chunk_id`) ve birebir kanıt alıntılarıyla (`evidence_quote`) doğrulanır. Yeterli kanıt bulunamadığında model sahte soru üretmek yerine `422 insufficient_course_material` döndürür; geçersiz JSON/şema/alıntı durumları `502` ile reddedilir.
+  - **API Kota Sınırlamaları:** Gemini API (özellikle ücretsiz katman) dakika/günlük istek (RPM/RPD) kotalarına tabidir. Kota aşımında backend `503 provider_rate_limited` ve `Retry-After` başlığı döndürür; otomatik olarak başka bir ücretli/bulut modele geçmez.
+- **Yerel Dijital İkiz (XTTS-v2 + SadTalker):** Öğretmenin açık izni (fail-closed `consent` doğrulaması, `course_id` ve `teacher_user_id` eşleşmesi) koşuluyla yerel GPU üzerinde `XTTS-v2` ses sentezi ve `SadTalker` konuşan avatar videosu üretir.
+  - **Gerçek Zamanlı Değildir:** Dijital ikiz üretimi çevrimdışı/asenkron çalışır; 8 GB VRAM ortamında `XTTS-v2` ve `SadTalker` modelleri bellek sınırı nedeniyle ardışık yürütülür.
+- **Kimlik Doğrulama, Yetkilendirme ve Ödev Akışı:** Keycloak Authorization Code + PKCE (`S256`), `RS256` JWT doğrulaması, rol/ders sahipliği kontrolleri, ödev yayınlama, teslim ve öğretmen onaylı puanlama.
+
+## Bilinen Güvenlik ve Değerlendirme Sınırlamaları
+
+- **Üretim Ortamı Doğrulanmamıştır:** `infra/docker-compose.yml` içindeki Keycloak `start-dev`, `KC_HTTP_ENABLED=true` ve `*_dev_password` ayarları yalnızca yerel loopback (`127.0.0.1` / `localhost`) geliştirme ve tek kullanıcılı akademik değerlendirme içindir.
+- **Bağımlılık Kısıtları:** `backend/requirements.lock` içindeki `filelock==3.32.7` (`litellm==1.108.1` sürüm kısıtı nedeniyle) ve geliştirme araçları (`pytest==8.4.2`, frontend dev-only `npm audit` moderate bulguları) için yerel araştırma kapsamlı geçici risk kabulü [`SECURITY.md`](SECURITY.md) dosyasında kayıt altına alınmıştır.
+- **Değerlendirme Sınırları:** PDF metin çıkarım kalitesi, kaynak yoğunluğu ve Gemini API kotaları konu bazlı quiz üretim başarısını etkileyebilir. Gerçek öğrenci kişisel verileri kurum onayı olmadan bulut LLM API'lerine gönderilmemelidir.
+
+## Release Dışında Tutulan Materyaller
+
+Aşağıdaki varlıklar bu public depoda ve Zenodo/GitHub release arşivlerinde **yer almaz**:
+
+- Gerçek öğretmenin fotoğrafı, referans ses kayıtları ve üretilen `.wav` / `.mp4` dijital ikiz çıktıları.
+- İmzalı izin belgeleri ve yerel `consent` JSON kayıtları (`voice-data/`, `twin-data/`).
+- Telifli veya kuruma özel ders PDF'leri ve sunumları.
+- `.env`, `.env.demo`, `.env.e2e` ortam dosyaları, API anahtarları ve veritabanı dump'ları.
+- Önceden eğitilmiş model ağırlıkları ve checkpoint dosyaları (`backend/models/`, Ollama/XTTS/SadTalker ağırlıkları).
+
+## Lisans, Üçüncü Taraf Bildirimleri ve Atıf
+
+- **Proje Lisansı:** [`LICENSE`](LICENSE) (**GNU AGPL-3.0** — `PyMuPDF` AGPL-3.0 bağımlılığıyla tam uyumlu).
+- **Üçüncü Taraf Lisanslar & Model Kısıtları:** [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) ve [`third_party_license_audit.md`](third_party_license_audit.md) (`XTTS-v2`, `Qwen2.5-3B` ve `SadTalker`/`GFPGAN` ağırlıkları ticari olmayan araştırma lisanslarına tabidir).
+- **Güvenlik Politikası:** [`SECURITY.md`](SECURITY.md)
+- **Atıf (Citation):** [`CITATION.cff`](CITATION.cff)
+- **v1.0.0 Release Notları:** [`docs/RELEASE_NOTES_v1.0.0.md`](docs/RELEASE_NOTES_v1.0.0.md)
 
 ## Gereksinimler
 
 - Python 3.12
+- Node.js 20+ (frontend için)
 - Docker Desktop (Docker Compose v2)
-- Ollama (arama embedding'leri `bge-m3`, internetsiz yedek cevap modeli `gemma3:4b`)
+- Ollama (`bge-m3` embedding modeli ve yerel Tutor için `qwen2.5:3b` veya `gemma3:4b`)
+- *(İsteğe bağlı)* Gemini API anahtarı (Quiz üretimi için) ve CUDA destekli GPU (yerel XTTS-v2 + SadTalker dijital ikiz için)
 
 ## Windows PowerShell ile çalıştırma
 

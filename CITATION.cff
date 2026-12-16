@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+title: "Siber Güvenlik Öğrenme Portalı (Cybersecurity Education Portal)"
+message: "If you use this software or reproduce its experiments, please cite it using the metadata below."
+type: software
+version: "1.0.0"
+date-released: "2026-12-16"
+license: AGPL-3.0-only
+repository-code: "https://github.com/lolnani17/siber-guvenlik-portali"
+abstract: >-
+  An academic research prototype for a cybersecurity education portal combining
+  course-grounded RAG tutoring (local Ollama Qwen2.5-3B + BGE-M3),
+  source-verified practice quiz generation (Gemini API), assignment management,
+  Keycloak OIDC/PKCE authentication with resource-level authorization, and
+  optional consent-gated local digital twin synthesis (XTTS-v2 and SadTalker).
+keywords:
+  - cybersecurity education
+  - intelligent tutoring systems
+  - retrieval-augmented generation
+  - large language models
+  - digital twin
+  - educational technology
+authors:
+  - given-names: "Ahmet Selim"
+    family-names: "Tekiz"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
+  - given-names: "Atahan"
+    family-names: "Özer"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
+  - given-names: "Barış"
+    family-names: "Bideci"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
+  - given-names: "Şeref"
+    family-names: "Sağıroğlu"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
