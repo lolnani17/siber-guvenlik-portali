@@ -1,3 +1,6 @@
+# LOCAL DEVELOPMENT ONLY (loopback 127.0.0.1).
+# Do NOT deploy this file directly to production: Keycloak runs with `start-dev` and
+# `KC_HTTP_ENABLED=true`, and fallback dev passwords are for isolated local use only.
 services:
   db:
     # Exact versions so every machine and CI run the same server (pgvector >= 0.8 is
